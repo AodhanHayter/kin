@@ -62,7 +62,6 @@
     "kin/nix-cache" = ./modules/services/nix-cache;
     "kin/attic" = ./modules/services/attic;
     "kin/cloudflared" = ./modules/services/cloudflared;
-    "kin/ipa-rfp-model" = ./modules/services/ipa-rfp-model;
     "kin/gl-trueup" = ./modules/services/gl-trueup;
     "kin/comin" = ./modules/services/comin;
   };
@@ -215,15 +214,6 @@
     cloudflared = {
       module = {
         name = "kin/cloudflared";
-        input = "self";
-      };
-      roles.default.tags.k3s-server = { };
-    };
-
-    # ---- IPA RFP financial model behind the tunnel (server applies manifests) ----
-    ipa-rfp-model = {
-      module = {
-        name = "kin/ipa-rfp-model";
         input = "self";
       };
       roles.default.tags.k3s-server = { };
