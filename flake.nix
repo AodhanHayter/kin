@@ -1,38 +1,20 @@
 {
   description = "kin: clan-managed k3s cluster (atlas/apollo/hermes/lenny)";
 
-  inputs = {
-    clan-core = {
-      url = "https://git.clan.lol/clan/clan-core/archive/26.05.tar.gz";
-    };
-
-    # Track exactly the nixpkgs clan-core 26.05 was tested against (upgrade doc
-    # recommends `nixpkgs.follows = "clan-core/nixpkgs"`), instead of an
-    # independent nixos-* channel pin that could drift from clan-core's.
-    nixpkgs.follows = "clan-core/nixpkgs";
-
-    # Apple hardware support for the mbp node (MacBookPro11,5): mbpfan, Intel
-    # microcode, SSD trim, broadcom firmware. See modules/hardware/macbook-pro-11-5.
-    nixos-hardware = {
-      url = "github:nixos/nixos-hardware";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
-    # GitOps pull-deploy (kin/comin). Module isn't in nixpkgs; comes from here.
-    comin = {
-      url = "github:nlewo/comin";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-  };
-
+  # Edit .tack/pins.toml and run `tack update` to change dependencies.
   outputs =
-    {
-      self,
-      nixpkgs,
-      clan-core,
-      ...
-    }@inputs:
+    flake:
     let
+      pins = import ./.tack;
+      # Clan resolves inventory modules through self.inputs, not specialArgs.
+      self = flake.self // {
+        inputs = builtins.intersectAttrs pins._meta pins;
+      };
+      inputs = self.inputs // {
+        inherit self;
+      };
+      inherit (inputs) clan-core nixpkgs;
+
       system = "x86_64-linux";
 
       # Systems an admin might drive `clan` from (Mac + Linux).

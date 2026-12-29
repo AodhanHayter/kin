@@ -1,0 +1,32 @@
+{
+  "$declared": {
+    "clan-core": "https://git.clan.lol/clan/clan-core/archive/26.05.tar.gz",
+    "comin": "github:nlewo/comin",
+    "nixos-hardware": "github:nixos/nixos-hardware"
+  },
+  "clan-core": {
+    "type": "tarball",
+    "url": "https://git.clan.lol/api/v1/repos/clan/clan-core/archive/ea956617d78004f1f0fbdb592b13c2a4db4797f4.tar.gz",
+    "rev": "ea956617d78004f1f0fbdb592b13c2a4db4797f4",
+    "narHash": "sha256-1NReCv+6OyQZbjKIUqHUaIXZd97SarGX6E0BaJCmG7M=",
+    "lastModified": 1789744075
+  },
+  "comin": {
+    "type": "github",
+    "owner": "nlewo",
+    "repo": "comin",
+    "rev": "9d59ca42831cde4050736ab478e3f8db85f7e75f",
+    "narHash": "sha256-SIRSbD797dA/tci1CvBUIxw0nGdTmOzKqjqwUaHROtU=",
+    "lastModified": 1789590655,
+    "public": true
+  },
+  "nixos-hardware": {
+    "type": "github",
+    "owner": "nixos",
+    "repo": "nixos-hardware",
+    "rev": "c9b56a2497c22c90884388ba476900cbe45de808",
+    "narHash": "sha256-Jd7AoNhd9EkvS1YqjwdwncTMFT/YMxmYYI2GsyEBVCo=",
+    "lastModified": 1789583720,
+    "public": true
+  }
+}

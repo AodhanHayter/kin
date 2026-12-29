@@ -75,6 +75,22 @@ atlas (server) and both agents reference the same path —
 resolves on-host to `/run/secrets/vars/k3s-token/token`. Generated once,
 distributed everywhere.
 
+## Updating flake inputs
+
+[Tack](https://github.com/manic-systems/tack) reads `.tack/pins.toml` and locks
+revisions in `.tack/pins.lock.json`. Nix uses the resolver in `.tack/default.nix`,
+so only the person who updates the pins needs the Tack CLI.
+
+```fish
+tack look           # Preview upstream changes.
+tack update comin   # Update one pin.
+tack update system  # Update Clan, Comin and nixos-hardware together.
+tack undo           # Undo the last Tack change.
+```
+
+Use `tack update` instead of `nix flake update`. Kin, Comin and nixos-hardware
+use Clan's revision of nixpkgs. The development shell still uses `devenv.lock`.
+
 ## Deploying changes
 
 The clan CLI lives in the devenv shell (there is no flake devShell).

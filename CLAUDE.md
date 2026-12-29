@@ -7,7 +7,7 @@ joins via USB-ethernet tagged onto the cluster VLAN) — running k3s + Longhorn 
 Homelab / learning cluster — treat it as a blank slate (nothing in it is
 precious), optimised for staying consistent with upstream clan.lol conventions.
 
-- **Stack:** clan-core 26.05 (`clan-core.lib.clan` wrapper), pinned in `flake.nix`; nixpkgs `follows = "clan-core/nixpkgs"` (nixos-26.05 — matches what clan-core was tested against, no independent channel pin).
+- **Stack:** clan-core 26.05 (`clan-core.lib.clan` wrapper), pinned with [Tack](https://github.com/manic-systems/tack) in `.tack/pins.toml` and `.tack/pins.lock.json` (`tack look`, `tack update system`, not `nix flake update`); nixpkgs `follows = "clan-core/nixpkgs"` (nixos-26.05 — matches what clan-core was tested against, no independent channel pin).
 - **Topology:** atlas = k3s **server** (`clusterInit`, embedded etcd); apollo/hermes/lenny/mbp = k3s **agents**. The agent join address is **derived** from the inventory (the single `k3s-server`-tagged machine), not hardcoded.
 - **Architecture:** 100% clan-native. Every capability is a `clan.service` deployed by `inventory.instances`; roles are filled by machine **tags**. There is **no** snowfall-style toggle layer, no `kin` lib, no suites/roles-via-imports.
 

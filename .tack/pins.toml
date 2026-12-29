@@ -1,0 +1,17 @@
+# Use `tack look` to preview updates and `tack update system` to apply them.
+[inputs.system.clan-core]
+url = "https://git.clan.lol/clan/clan-core/archive/26.05.tar.gz"
+
+# Use the nixpkgs revision that Clan tested, not a separate channel.
+[inputs.nixpkgs]
+follows = "clan-core/nixpkgs"
+
+# MacBookPro11,5 hardware support for mbp and installer-mac.
+[inputs.system.nixos-hardware]
+url     = "github:nixos/nixos-hardware"
+follows = { nixpkgs = "nixpkgs" }
+
+# GitOps pull deployments (kin/comin).
+[inputs.system.comin]
+url     = "github:nlewo/comin"
+follows = { nixpkgs = "nixpkgs" }
