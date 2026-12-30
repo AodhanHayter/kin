@@ -1,6 +1,6 @@
 # kin/garage — Garage (S3-compatible object store) on lenny: the off-cluster
-# backup target for Longhorn volume backups and k3s etcd snapshots. Single node,
-# replication factor 1. Data lives on the 1 TB HDD (disko mounts /var/lib/garage).
+# backup target for Longhorn volume backups, k3s etcd and OpenBao snapshots.
+# Single node, replication factor 1. Data lives on the 1 TB HDD (disko mounts /var/lib/garage).
 #
 # The RPC secret is a per-instance var; the S3 key is the shared
 # garage-backup-key from kin/secrets (also imported into Garage on atlas's
@@ -112,9 +112,12 @@
                 garage key info "$access" >/dev/null 2>&1 \
                   || garage key import --yes -n kin-backup "$access" "$secret"
 
-                for bucket in longhorn-backups etcd-snapshots loki-chunks; do
-                  garage bucket info "$bucket" >/dev/null 2>&1 \
-                    || garage bucket create "$bucket"
+                # Decide from the full list, and abort if listing fails: a failed
+                # `bucket info` lookup at boot once re-created every bucket, hiding
+                # the existing backups behind empty ones of the same name.
+                buckets=$(garage bucket list)
+                for bucket in longhorn-backups etcd-snapshots loki-chunks openbao-snapshots; do
+                  grep -qwF -- "$bucket" <<<"$buckets" || garage bucket create "$bucket"
                   garage bucket allow "$bucket" --read --write --key "$access"
                 done
               '';
