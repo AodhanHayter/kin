@@ -67,6 +67,7 @@
     "kin/flux" = ./modules/services/flux;
     "kin/openbao" = ./modules/services/openbao;
     "kin/external-secrets" = ./modules/services/external-secrets;
+    "kin/internal-tls" = ./modules/services/internal-tls;
   };
 
   inventory.instances = {
@@ -199,6 +200,14 @@
     external-secrets = {
       module = {
         name = "kin/external-secrets";
+        input = "self";
+      };
+      roles.default.tags.k3s-server = { };
+    };
+
+    internal-tls = {
+      module = {
+        name = "kin/internal-tls";
         input = "self";
       };
       roles.default.tags.k3s-server = { };

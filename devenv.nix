@@ -13,6 +13,7 @@
     pkgs.kubernetes-helm
     pkgs.k9s
     pkgs.python3 # tests/*.py
+    pkgs.openssl # tests/internal-tls.py
   ];
 
   # https://devenv.sh/basics/
