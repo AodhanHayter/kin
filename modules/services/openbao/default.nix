@@ -17,6 +17,14 @@
 #   kubectl -n openbao exec -it openbao-0 -- sh -c \
 #     'BAO_TOKEN=$(bao write -field=token auth/kubernetes/login role=admin jwt="$1") exec sh' sh "$jwt"
 #   bao kv put secret/demo hello=world
+#
+# Backups: a CronJob saves a raft snapshot to Garage (s3://openbao-snapshots)
+# every 6 hours and drops those older than 30 days. Take one now:
+#   kubectl -n openbao create job --from=cronjob/openbao-snapshot snap-now
+# Restore: with the SAME unseal key in place, copy a snapshot into the pod's
+# /tmp, log in as admin (above) and run
+#   bao operator raft snapshot restore -force /tmp/<file>.snapshot
+# This replaces ALL current data, including policies and logins.
 { ... }:
 {
   _class = "clan.service";
@@ -34,7 +42,9 @@
           let
             namespace = "openbao";
             secretName = "openbao-unseal-key";
+            s3SecretName = "openbao-snapshot-s3";
             unsealKey = config.clan.core.vars.generators.openbao.files."unseal-key".path;
+            s3Key = config.clan.core.vars.generators.garage-backup-key.files;
           in
           {
             clan.core.vars.generators.openbao = {
@@ -153,16 +163,43 @@
                                   token_ttl = "1h"
                                 }
                               }
+                              request "snapshot-policy" {
+                                operation = "update"
+                                path = "sys/policies/acl/snapshot"
+                                data = {
+                                  policy = "path \"sys/storage/raft/snapshot\" { capabilities = [\"read\"] }"
+                                }
+                              }
+                              request "snapshot-role" {
+                                operation = "update"
+                                path = "auth/kubernetes/role/snapshot"
+                                data = {
+                                  bound_service_account_names = ["openbao-snapshot"]
+                                  bound_service_account_namespaces = ["${namespace}"]
+                                  token_policies = ["snapshot"]
+                                  token_ttl = "10m"
+                                }
+                              }
                             }
+                    snapshotAgent:
+                      enabled: true
+                      schedule: "23 */6 * * *"
+                      s3CredentialsSecret: ${s3SecretName}
+                      config:
+                        s3Host: 10.10.3.42:3900 # Garage on lenny
+                        s3Bucket: openbao-snapshots
+                        s3Uri: s3://openbao-snapshots/
+                        s3ExpireDays: "30"
+                        s3cmdExtraFlag: --no-ssl --region=garage
                   '';
                 };
               }
             ];
 
-            # The key can't live in the manifest (nix store is world-readable),
-            # so sync it into a k8s Secret; the pod waits until it exists.
-            systemd.services.openbao-unseal-key = {
-              description = "Sync the OpenBao unseal key into the openbao namespace";
+            # Secrets can't live in the manifest (nix store is world-readable), so
+            # sync them into k8s Secrets; the pods wait until those exist.
+            systemd.services.openbao-secrets = {
+              description = "Sync the OpenBao unseal key and Garage credentials into k8s";
               wantedBy = [ "multi-user.target" ];
               after = [ "k3s.service" ];
               wants = [ "k3s.service" ];
@@ -181,6 +218,10 @@
                   | k3s kubectl apply -f -
                 k3s kubectl -n ${namespace} create secret generic ${secretName} \
                   --from-file=unseal-key=${unsealKey} \
+                  --dry-run=client -o yaml | k3s kubectl apply -f -
+                k3s kubectl -n ${namespace} create secret generic ${s3SecretName} \
+                  --from-file=AWS_ACCESS_KEY_ID=${s3Key."access-key-id".path} \
+                  --from-file=AWS_SECRET_ACCESS_KEY=${s3Key."secret-access-key".path} \
                   --dry-run=client -o yaml | k3s kubectl apply -f -
               '';
             };
