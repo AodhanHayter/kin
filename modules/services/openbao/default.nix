@@ -180,23 +180,6 @@
                                   token_ttl = "10m"
                                 }
                               }
-                              request "eso-policy" {
-                                operation = "update"
-                                path = "sys/policies/acl/eso"
-                                data = {
-                                  policy = "path \"secret/data/*\" { capabilities = [\"read\"] }"
-                                }
-                              }
-                              request "eso-role" {
-                                operation = "update"
-                                path = "auth/kubernetes/role/eso"
-                                data = {
-                                  bound_service_account_names = ["external-secrets"]
-                                  bound_service_account_namespaces = ["external-secrets"]
-                                  token_policies = ["eso"]
-                                  token_ttl = "10m"
-                                }
-                              }
                             }
                     snapshotAgent:
                       enabled: true
