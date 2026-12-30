@@ -118,6 +118,26 @@
                   };
                 }
               ];
+
+              # Nightly off-node volume backups, opt-in per PVC with both labels:
+              #   recurring-job.longhorn.io/source: enabled
+              #   recurring-job.longhorn.io/nightly-backup: enabled
+              # Own file: on a fresh cluster it fails and retries until the
+              # Longhorn chart has installed the CRD.
+              manifests.longhorn-backups.content = {
+                apiVersion = "longhorn.io/v1beta2";
+                kind = "RecurringJob";
+                metadata = {
+                  name = "nightly-backup";
+                  namespace = "longhorn-system";
+                };
+                spec = {
+                  task = "backup";
+                  cron = "0 3 * * *";
+                  retain = 14;
+                  concurrency = 1;
+                };
+              };
             };
 
             # Garage S3 credentials for Longhorn backups and etcd snapshots:

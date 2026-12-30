@@ -55,6 +55,10 @@
                 metadata = {
                   name = "homebridge";
                   namespace = "homebridge";
+                  labels = {
+                    "recurring-job.longhorn.io/source" = "enabled";
+                    "recurring-job.longhorn.io/nightly-backup" = "enabled";
+                  };
                 };
                 spec = {
                   accessModes = [ "ReadWriteOnce" ];

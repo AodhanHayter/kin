@@ -144,6 +144,10 @@
                 metadata = {
                   name = "gl-trueup-data";
                   inherit namespace;
+                  labels = {
+                    "recurring-job.longhorn.io/source" = "enabled";
+                    "recurring-job.longhorn.io/nightly-backup" = "enabled";
+                  };
                 };
                 spec = {
                   accessModes = [ "ReadWriteOnce" ];

@@ -200,6 +200,9 @@
                       persistence:
                         enabled: true
                         size: 5Gi
+                        extraPvcLabels:
+                          recurring-job.longhorn.io/source: enabled
+                          recurring-job.longhorn.io/nightly-backup: enabled
                       # RWO Longhorn PVC — RollingUpdate would deadlock on multi-attach.
                       deploymentStrategy:
                         type: Recreate
