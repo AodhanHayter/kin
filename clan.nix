@@ -66,6 +66,7 @@
     "kin/comin" = ./modules/services/comin;
     "kin/flux" = ./modules/services/flux;
     "kin/openbao" = ./modules/services/openbao;
+    "kin/external-secrets" = ./modules/services/external-secrets;
   };
 
   inventory.instances = {
@@ -189,6 +190,15 @@
     openbao = {
       module = {
         name = "kin/openbao";
+        input = "self";
+      };
+      roles.default.tags.k3s-server = { };
+    };
+
+    # ---- External Secrets Operator: OpenBao -> k8s Secrets ----
+    external-secrets = {
+      module = {
+        name = "kin/external-secrets";
         input = "self";
       };
       roles.default.tags.k3s-server = { };
