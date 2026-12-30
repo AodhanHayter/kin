@@ -68,6 +68,7 @@
     "kin/openbao" = ./modules/services/openbao;
     "kin/external-secrets" = ./modules/services/external-secrets;
     "kin/internal-tls" = ./modules/services/internal-tls;
+    "kin/postgres" = ./modules/services/postgres;
   };
 
   inventory.instances = {
@@ -208,6 +209,14 @@
     internal-tls = {
       module = {
         name = "kin/internal-tls";
+        input = "self";
+      };
+      roles.default.tags.k3s-server = { };
+    };
+
+    postgres = {
+      module = {
+        name = "kin/postgres";
         input = "self";
       };
       roles.default.tags.k3s-server = { };

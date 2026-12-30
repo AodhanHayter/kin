@@ -31,12 +31,16 @@
     enable = true;
     name = "iqn.2020-08.org.linux-iscsi.initiatorhost:nixos";
   };
-  boot.kernelModules = [ "iscsi_tcp" ];
+  boot.kernelModules = [
+    "iscsi_tcp"
+    "dm_crypt" # Longhorn encrypted volumes
+  ];
 
   # NFS client: Longhorn's share-manager re-exports RWX volumes over NFS.
   boot.supportedFilesystems.nfs = true;
   services.rpcbind.enable = true;
   environment.systemPackages = with pkgs; [
+    cryptsetup
     nfs-utils
     openiscsi
   ];
