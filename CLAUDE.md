@@ -36,6 +36,7 @@ modules/
     garage/                   kin/garage — single-node Garage S3 backup target; role default @ machines.lenny; garage-rpc-secret generator
     github-runners/           kin/github-runners — ARC runners via helm; role default @ tags.k3s-server; github-runner-token generator
     flux/                     kin/flux — Flux source + kustomize controllers (sync app repos into the cluster); role default @ tags.k3s-server
+    openbao/                  kin/openbao — OpenBao via helm, app secrets only (platform secrets stay in clan vars); role default @ tags.k3s-server; unseal-key generator (never regenerate)
 vars/shared/<gen>/            sops-encrypted shared vars (k3s-token, garage-backup-key, tailscale)
 vars/per-machine/<h>/<gen>/   per-machine vars (openssh host keys, user-password-*, state-version, garage-rpc-secret on lenny, ...)
 sops/machines/<h>/key.json    per-host age recipient — EQ13: from ssh host key; fresh installs: clan-generated

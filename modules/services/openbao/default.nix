@@ -1,0 +1,190 @@
+# kin/openbao — OpenBao (open-source Vault fork) holding *app* secrets. Platform
+# secrets (k3s token, backup keys, tailscale, ...) stay in clan vars: OpenBao
+# runs inside the cluster, so it can't hold what the cluster needs to start.
+#
+# One replica, raft storage on a Longhorn PVC, reachable in-cluster only:
+#   http://openbao.openbao.svc.cluster.local:8200
+#
+# Unsealing: the static seal reads its key from a clan var at every start. LOSE
+# THE KEY AND THE DATA + EVERY SNAPSHOT ARE UNREADABLE. Keep an offline copy of
+#   clan vars get atlas openbao/unseal-key
+# and never regenerate it (rotation needs previous_key, see the static seal docs).
+#
+# The `initialize` block runs once, on an empty volume; later edits to it have no
+# effect on a live server. It leaves no root token. Admin access is the
+# openbao-admin ServiceAccount, so cluster-admin == OpenBao admin. On atlas:
+#   jwt=$(kubectl -n openbao create token openbao-admin)
+#   kubectl -n openbao exec -it openbao-0 -- sh -c \
+#     'BAO_TOKEN=$(bao write -field=token auth/kubernetes/login role=admin jwt="$1") exec sh' sh "$jwt"
+#   bao kv put secret/demo hello=world
+{ ... }:
+{
+  _class = "clan.service";
+  manifest.name = "kin/openbao";
+  manifest.description = "OpenBao secrets manager for in-cluster apps.";
+  manifest.categories = [ "System" ];
+
+  roles.default = {
+    description = "Deploy OpenBao from this server.";
+    perInstance =
+      { ... }:
+      {
+        nixosModule =
+          { config, pkgs, ... }:
+          let
+            namespace = "openbao";
+            secretName = "openbao-unseal-key";
+            unsealKey = config.clan.core.vars.generators.openbao.files."unseal-key".path;
+          in
+          {
+            clan.core.vars.generators.openbao = {
+              files."unseal-key".secret = true;
+              runtimeInputs = [ pkgs.openssl ];
+              # 32 bytes as hex; the seal rejects a trailing newline.
+              script = ''
+                printf '%s' "$(openssl rand -hex 32)" > "$out"/unseal-key
+              '';
+            };
+
+            services.k3s.manifests.openbao.content = [
+              {
+                apiVersion = "v1";
+                kind = "Namespace";
+                metadata.name = namespace;
+              }
+              {
+                apiVersion = "v1";
+                kind = "ServiceAccount";
+                metadata = {
+                  name = "openbao-admin";
+                  inherit namespace;
+                };
+              }
+              {
+                apiVersion = "helm.cattle.io/v1";
+                kind = "HelmChart";
+                metadata = {
+                  name = "openbao";
+                  namespace = "kube-system";
+                };
+                spec = {
+                  repo = "https://openbao.github.io/openbao-helm";
+                  chart = "openbao";
+                  version = "0.30.9";
+                  targetNamespace = namespace;
+                  valuesContent = ''
+                    injector:
+                      enabled: false
+                    server:
+                      # Safe to restart on upgrade: the static seal unseals itself.
+                      updateStrategyType: RollingUpdate
+                      dataStorage:
+                        size: 2Gi
+                      volumes:
+                        - name: unseal-key
+                          secret:
+                            secretName: ${secretName}
+                      volumeMounts:
+                        - name: unseal-key
+                          mountPath: /openbao/unseal
+                          readOnly: true
+                      ha:
+                        enabled: true
+                        replicas: 1
+                        # With one replica the budget is 0, which blocks node drains.
+                        disruptionBudget:
+                          enabled: false
+                        raft:
+                          enabled: true
+                          setNodeId: true
+                          config: |
+                            ui = true
+
+                            listener "tcp" {
+                              tls_disable = 1
+                              address = "[::]:8200"
+                              cluster_address = "[::]:8201"
+                            }
+
+                            storage "raft" {
+                              path = "/openbao/data"
+                            }
+
+                            service_registration "kubernetes" {}
+
+                            seal "static" {
+                              current_key_id = "1"
+                              current_key = "file:///openbao/unseal/unseal-key"
+                            }
+
+                            initialize "bootstrap" {
+                              request "enable-kv" {
+                                operation = "update"
+                                path = "sys/mounts/secret"
+                                data = {
+                                  type = "kv"
+                                  options = { version = "2" }
+                                }
+                              }
+                              request "admin-policy" {
+                                operation = "update"
+                                path = "sys/policies/acl/admin"
+                                data = {
+                                  policy = "path \"*\" { capabilities = [\"create\", \"read\", \"update\", \"patch\", \"delete\", \"list\", \"sudo\"] }"
+                                }
+                              }
+                              request "enable-kubernetes-auth" {
+                                operation = "update"
+                                path = "sys/auth/kubernetes"
+                                data = { type = "kubernetes" }
+                              }
+                              request "configure-kubernetes-auth" {
+                                operation = "update"
+                                path = "auth/kubernetes/config"
+                                data = { kubernetes_host = "https://kubernetes.default.svc:443" }
+                              }
+                              request "admin-role" {
+                                operation = "update"
+                                path = "auth/kubernetes/role/admin"
+                                data = {
+                                  bound_service_account_names = ["openbao-admin"]
+                                  bound_service_account_namespaces = ["${namespace}"]
+                                  token_policies = ["admin"]
+                                  token_ttl = "1h"
+                                }
+                              }
+                            }
+                  '';
+                };
+              }
+            ];
+
+            # The key can't live in the manifest (nix store is world-readable),
+            # so sync it into a k8s Secret; the pod waits until it exists.
+            systemd.services.openbao-unseal-key = {
+              description = "Sync the OpenBao unseal key into the openbao namespace";
+              wantedBy = [ "multi-user.target" ];
+              after = [ "k3s.service" ];
+              wants = [ "k3s.service" ];
+              path = [ config.services.k3s.package ];
+              serviceConfig = {
+                Type = "oneshot";
+                RemainAfterExit = true;
+                Restart = "on-failure";
+                RestartSec = 10;
+              };
+              script = ''
+                set -euo pipefail
+                export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+                until k3s kubectl get --raw /readyz >/dev/null 2>&1; do sleep 5; done
+                k3s kubectl create namespace ${namespace} --dry-run=client -o yaml \
+                  | k3s kubectl apply -f -
+                k3s kubectl -n ${namespace} create secret generic ${secretName} \
+                  --from-file=unseal-key=${unsealKey} \
+                  --dry-run=client -o yaml | k3s kubectl apply -f -
+              '';
+            };
+          };
+      };
+  };
+}

@@ -65,6 +65,7 @@
     "kin/gl-trueup" = ./modules/services/gl-trueup;
     "kin/comin" = ./modules/services/comin;
     "kin/flux" = ./modules/services/flux;
+    "kin/openbao" = ./modules/services/openbao;
   };
 
   inventory.instances = {
@@ -179,6 +180,15 @@
     flux = {
       module = {
         name = "kin/flux";
+        input = "self";
+      };
+      roles.default.tags.k3s-server = { };
+    };
+
+    # ---- OpenBao: secrets manager for apps (platform secrets stay in clan vars) ----
+    openbao = {
+      module = {
+        name = "kin/openbao";
         input = "self";
       };
       roles.default.tags.k3s-server = { };
