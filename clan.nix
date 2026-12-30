@@ -64,6 +64,7 @@
     "kin/cloudflared" = ./modules/services/cloudflared;
     "kin/gl-trueup" = ./modules/services/gl-trueup;
     "kin/comin" = ./modules/services/comin;
+    "kin/flux" = ./modules/services/flux;
   };
 
   inventory.instances = {
@@ -172,6 +173,15 @@
       };
       roles.server.tags.k3s-server = { };
       roles.agent.tags.k3s-agent = { };
+    };
+
+    # ---- Flux: syncs app workloads from their own repos into the cluster ----
+    flux = {
+      module = {
+        name = "kin/flux";
+        input = "self";
+      };
+      roles.default.tags.k3s-server = { };
     };
 
     # ---- cluster-wide observability, shipped from the server ----
