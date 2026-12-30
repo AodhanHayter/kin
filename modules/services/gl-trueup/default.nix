@@ -174,6 +174,193 @@
             ]
             ++ lib.optional (settings.imageDigest != null) deployment;
 
+            # Flux connection. Keep it out of the `gl-trueup` manifest above: k3s
+            # deletes objects that vanish from a manifest that still exists.
+            services.k3s.manifests.gl-trueup-flux.content = [
+              # What Flux may do for this repo: these kinds, in this namespace.
+              # Not the built-in admin role, which can create Flux objects that
+              # run as cluster-admin.
+              {
+                apiVersion = "v1";
+                kind = "ServiceAccount";
+                metadata = {
+                  name = "flux-deployer";
+                  inherit namespace;
+                };
+              }
+              {
+                apiVersion = "rbac.authorization.k8s.io/v1";
+                kind = "Role";
+                metadata = {
+                  name = "flux-deployer";
+                  inherit namespace;
+                };
+                rules =
+                  map
+                    (r: {
+                      apiGroups = [ r.group ];
+                      inherit (r) resources;
+                      verbs = [
+                        "get"
+                        "list"
+                        "watch"
+                        "create"
+                        "update"
+                        "patch"
+                        "delete"
+                      ];
+                    })
+                    [
+                      {
+                        group = "";
+                        resources = [
+                          "services"
+                          "persistentvolumeclaims"
+                        ];
+                      }
+                      {
+                        group = "apps";
+                        resources = [ "deployments" ];
+                      }
+                      {
+                        group = "external-secrets.io";
+                        resources = [ "externalsecrets" ];
+                      }
+                    ];
+              }
+              {
+                apiVersion = "rbac.authorization.k8s.io/v1";
+                kind = "RoleBinding";
+                metadata = {
+                  name = "flux-deployer";
+                  inherit namespace;
+                };
+                roleRef = {
+                  apiGroup = "rbac.authorization.k8s.io";
+                  kind = "Role";
+                  name = "flux-deployer";
+                };
+                subjects = [
+                  {
+                    kind = "ServiceAccount";
+                    name = "flux-deployer";
+                    inherit namespace;
+                  }
+                ];
+              }
+              # OpenBao role `gl-trueup`: read-only on secret/gl-trueup/*.
+              {
+                apiVersion = "v1";
+                kind = "ServiceAccount";
+                metadata = {
+                  name = "openbao-reader";
+                  inherit namespace;
+                };
+              }
+              {
+                apiVersion = "external-secrets.io/v1";
+                kind = "SecretStore";
+                metadata = {
+                  name = "openbao";
+                  inherit namespace;
+                };
+                spec.provider.vault = {
+                  server = "http://openbao.openbao.svc.cluster.local:8200";
+                  path = "secret";
+                  version = "v2";
+                  auth.kubernetes = {
+                    mountPath = "kubernetes";
+                    role = "gl-trueup";
+                    serviceAccountRef.name = "openbao-reader";
+                  };
+                };
+              }
+              {
+                apiVersion = "external-secrets.io/v1";
+                kind = "ExternalSecret";
+                metadata = {
+                  name = "ghcr";
+                  inherit namespace;
+                };
+                spec = {
+                  refreshInterval = "1h";
+                  secretStoreRef = {
+                    kind = "SecretStore";
+                    name = "openbao";
+                  };
+                  target = {
+                    name = "ghcr";
+                    template = {
+                      type = "kubernetes.io/dockerconfigjson";
+                      data.".dockerconfigjson" = "{{ .dockerconfigjson }}";
+                    };
+                  };
+                  dataFrom = [ { extract.key = "gl-trueup/ghcr"; } ];
+                };
+              }
+              # Read-only deploy key on FissioAI/hitech-data.
+              {
+                apiVersion = "external-secrets.io/v1";
+                kind = "ExternalSecret";
+                metadata = {
+                  name = "repo-key";
+                  inherit namespace;
+                };
+                spec = {
+                  refreshInterval = "1h";
+                  secretStoreRef = {
+                    kind = "SecretStore";
+                    name = "openbao";
+                  };
+                  target = {
+                    name = "repo-key";
+                    template.data = {
+                      identity = "{{ .identity }}";
+                      # https://api.github.com/meta
+                      known_hosts = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+                    };
+                  };
+                  dataFrom = [ { extract.key = "gl-trueup/repo-key"; } ];
+                };
+              }
+              {
+                apiVersion = "source.toolkit.fluxcd.io/v1";
+                kind = "GitRepository";
+                metadata = {
+                  name = "gl-trueup";
+                  inherit namespace;
+                };
+                spec = {
+                  url = "ssh://git@github.com/FissioAI/hitech-data";
+                  ref.branch = "master";
+                  interval = "1m";
+                  secretRef.name = "repo-key";
+                };
+              }
+              {
+                apiVersion = "kustomize.toolkit.fluxcd.io/v1";
+                kind = "Kustomization";
+                metadata = {
+                  name = "gl-trueup";
+                  inherit namespace;
+                };
+                spec = {
+                  suspend = true;
+                  serviceAccountName = "flux-deployer";
+                  sourceRef = {
+                    kind = "GitRepository";
+                    name = "gl-trueup";
+                  };
+                  path = "./deploy/k8s";
+                  targetNamespace = namespace;
+                  prune = true;
+                  wait = true;
+                  timeout = "5m";
+                  interval = "10m";
+                };
+              }
+            ];
+
             # Name kept from the old fissio/data-commons modules so atlas' var carries over.
             clan.core.vars.generators.ghcr-pull = {
               prompts.token = {

@@ -14,7 +14,7 @@
 #     dataFrom: [ { extract: { key: myapp } } ]
 #
 # The store is cluster-wide: anyone who can create an ExternalSecret in any
-# namespace can read any app secret.
+# namespace can read any app secret, except in the namespaces it excludes below.
 { ... }:
 {
   _class = "clan.service";
@@ -62,6 +62,19 @@
                 apiVersion = "external-secrets.io/v1";
                 kind = "ClusterSecretStore";
                 metadata.name = "openbao";
+                # Namespaces deployed from repos others can push to get their own
+                # SecretStore instead (see kin/gl-trueup).
+                spec.conditions = [
+                  {
+                    namespaceSelector.matchExpressions = [
+                      {
+                        key = "kubernetes.io/metadata.name";
+                        operator = "NotIn";
+                        values = [ "gl-trueup" ];
+                      }
+                    ];
+                  }
+                ];
                 # ESO has no OpenBao provider; its docs say to use the Vault one.
                 spec.provider.vault = {
                   server = "http://openbao.openbao.svc.cluster.local:8200";
