@@ -111,7 +111,25 @@
                         group = "external-secrets.io";
                         resources = [ "externalsecrets" ];
                       }
-                    ];
+                    ]
+                  # Read-only: Flux's health check follows a Deployment to its pods.
+                  ++ [
+                    {
+                      apiGroups = [
+                        ""
+                        "apps"
+                      ];
+                      resources = [
+                        "pods"
+                        "replicasets"
+                      ];
+                      verbs = [
+                        "get"
+                        "list"
+                        "watch"
+                      ];
+                    }
+                  ];
               }
               {
                 apiVersion = "rbac.authorization.k8s.io/v1";
