@@ -1,22 +1,20 @@
 # kin/gl-trueup — HTS GL true-up web app (QBO vs Business Central; marimo)
-# behind the Cloudflare Tunnel + Access. Source and image: the private
-# FissioAI/hitech-data repo (Dockerfile, .github/workflows/image.yml,
-# docs/gl-trueup.md).
+# behind the Cloudflare Tunnel + Access. The app is deployed by Flux from the
+# private FissioAI/hitech-data repo (deploy/k8s; its CI pins each new image).
+# This module holds only the connection: namespace, what Flux may touch, the
+# OpenBao store, and the repo's read-only deploy key.
 #
 # State lives on one Longhorn PVC mounted at /srv/data: the QBO/BC lake, mapping
 # workbooks, report outputs, and tokens/ — the QBO realm IDs + refresh
 # tokens. Intuit rotates refresh tokens on use, so they can't live in a
-# sops/clan var (this unit would re-apply a stale one on every boot); the app
-# writes the rotated token back to /srv/data/tokens itself.
+# secret store; the app writes the rotated token back to /srv/data/tokens itself.
 #
-# Static credentials are clan vars, prompted once:
-#   clan vars generate atlas --generator gl-trueup
-# and synced to the `gl-trueup-env` Secret by the gl-trueup-secrets oneshot.
-# Secret changes don't restart the pod (envFrom is start-time):
-#   kubectl -n gl-trueup rollout restart deploy/gl-trueup
+# Static credentials live in OpenBao under secret/gl-trueup/ (env, ghcr,
+# repo-key), read through OpenBao role + policy `gl-trueup`. Both were created
+# by hand and are covered by the OpenBao snapshots.
 #
-# Image: set `imageDigest` on the instance in clan.nix from the hitech-data
-# Image workflow run summary. While null, the Deployment is not applied.
+# The clan vars below and the gl-trueup-secrets unit (Secrets gl-trueup-env,
+# ghcr-pull) are the pre-Flux copies, kept for rollback; remove from 2027-01-06.
 #
 # Exposure (Cloudflare, personal account; created with the `cf` CLI, not
 # managed here):
@@ -36,23 +34,13 @@
 {
   _class = "clan.service";
   manifest.name = "kin/gl-trueup";
-  manifest.description = "GL true-up web app (marimo) behind the Cloudflare Tunnel.";
+  manifest.description = "Flux connection for the GL true-up web app.";
   manifest.categories = [ "Utility" ];
 
   roles.default = {
-    description = "Deploy the gl-trueup origin from this server.";
-    interface =
-      { lib, ... }:
-      {
-        options.imageDigest = lib.mkOption {
-          type = lib.types.nullOr lib.types.str;
-          default = null;
-          example = "sha256:0123…";
-          description = "Digest of ghcr.io/fissioai/hitech-data to run; null skips the Deployment.";
-        };
-      };
+    description = "Connect Flux to the gl-trueup app repo from this server.";
     perInstance =
-      { settings, ... }:
+      { ... }:
       {
         nixosModule =
           { config, lib, ... }:
@@ -60,123 +48,20 @@
             namespace = "gl-trueup";
             gen = config.clan.core.vars.generators.gl-trueup;
             ghcrToken = config.clan.core.vars.generators.ghcr-pull.files."token".path;
-            deployment = {
-              apiVersion = "apps/v1";
-              kind = "Deployment";
-              metadata = {
-                name = "gl-trueup";
-                inherit namespace;
-              };
-              spec = {
-                replicas = 1;
-                # RWO volume: the old pod must let go before the new one mounts it.
-                strategy.type = "Recreate";
-                selector.matchLabels.app = "gl-trueup";
-                template = {
-                  metadata.labels.app = "gl-trueup";
-                  spec = {
-                    automountServiceAccountToken = false;
-                    imagePullSecrets = [ { name = "ghcr-pull"; } ];
-                    securityContext = {
-                      runAsNonRoot = true;
-                      runAsUser = 1000;
-                      runAsGroup = 1000;
-                      fsGroup = 1000; # PVC writable by the app user
-                      seccompProfile.type = "RuntimeDefault";
-                    };
-                    containers = [
-                      {
-                        name = "app";
-                        image = "ghcr.io/fissioai/hitech-data@${settings.imageDigest}";
-                        # HITECH_DATA_DIR=/srv and QBO_TOKEN_DIR=/srv/data/tokens come from the image.
-                        env = [
-                          {
-                            name = "QBO_ENVIRONMENT";
-                            value = "production";
-                          }
-                          {
-                            name = "BC_ENVIRONMENT";
-                            value = "production";
-                          }
-                        ];
-                        envFrom = [ { secretRef.name = "gl-trueup-env"; } ];
-                        ports = [ { containerPort = 2718; } ];
-                        securityContext = {
-                          allowPrivilegeEscalation = false;
-                          capabilities.drop = [ "ALL" ];
-                        };
-                        volumeMounts = [
-                          {
-                            name = "data";
-                            mountPath = "/srv/data";
-                          }
-                        ];
-                        readinessProbe = {
-                          httpGet = {
-                            path = "/";
-                            port = 2718;
-                          };
-                          periodSeconds = 10;
-                        };
-                      }
-                    ];
-                    volumes = [
-                      {
-                        name = "data";
-                        persistentVolumeClaim.claimName = "gl-trueup-data";
-                      }
-                    ];
-                  };
-                };
-              };
-            };
           in
           {
-            services.k3s.manifests.gl-trueup.content = [
+            # Named apart from the pre-Flux `gl-trueup` manifest. Never reuse that
+            # name: k3s would delete everything it once applied that isn't in it.
+            services.k3s.manifests.gl-trueup-flux.content = [
               {
                 apiVersion = "v1";
                 kind = "Namespace";
-                metadata.name = namespace;
-              }
-              {
-                apiVersion = "v1";
-                kind = "PersistentVolumeClaim";
                 metadata = {
-                  name = "gl-trueup-data";
-                  inherit namespace;
-                  labels = {
-                    "recurring-job.longhorn.io/source" = "enabled";
-                    "recurring-job.longhorn.io/nightly-backup" = "enabled";
-                  };
-                };
-                spec = {
-                  accessModes = [ "ReadWriteOnce" ];
-                  resources.requests.storage = "5Gi";
+                  name = namespace;
+                  # The repo's manifests can't ask for privileged or host access.
+                  labels."pod-security.kubernetes.io/enforce" = "restricted";
                 };
               }
-              {
-                apiVersion = "v1";
-                kind = "Service";
-                metadata = {
-                  name = "gl-trueup";
-                  inherit namespace;
-                };
-                spec = {
-                  selector.app = "gl-trueup";
-                  ports = [
-                    {
-                      port = 80;
-                      targetPort = 2718;
-                    }
-                  ];
-                };
-              }
-            ]
-            ++ lib.optional (settings.imageDigest != null) deployment;
-
-            # Flux connection. Keep it out of the `gl-trueup` manifest above: k3s
-            # deletes objects that vanish from a manifest that still exists.
-            services.k3s.manifests.gl-trueup-flux.content = [
               # What Flux may do for this repo: these kinds, in this namespace.
               # Not the built-in admin role, which can create Flux objects that
               # run as cluster-admin.
@@ -345,7 +230,6 @@
                   inherit namespace;
                 };
                 spec = {
-                  suspend = true;
                   serviceAccountName = "flux-deployer";
                   sourceRef = {
                     kind = "GitRepository";
@@ -389,10 +273,7 @@
 
             # Secrets reach k8s via kubectl at activation, never via manifests
             systemd.services.gl-trueup-secrets = {
-              description =
-                lib.warnIf (settings.imageDigest == null)
-                  "gl-trueup: imageDigest is null; the Deployment is not applied. Set it from the hitech-data Image workflow summary."
-                  "Sync gl-trueup credentials + GHCR pull secret into k8s";
+              description = "Sync gl-trueup credentials + GHCR pull secret into k8s";
               wantedBy = [ "multi-user.target" ];
               after = [ "k3s.service" ];
               wants = [ "k3s.service" ];
