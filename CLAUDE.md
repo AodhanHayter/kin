@@ -29,7 +29,7 @@ modules/
   storage/disko-lenny/        lenny by-id/UEFI layout — LOAD-BEARING, PLAIN, imported by lenny
   services/                   kin's own clan.service modules (_class = "clan.service"):
     base/                     kin/base — OS baseline (nix, avahi, networkmanager, sudo, locale, fish, hostPlatform, sshd port knobs) — role default @ tags.all
-    secrets/                  kin/secrets — SHARED vars generators (k3s-token, garage-backup-key) — role default @ tags.all (present on EVERY host)
+    secrets/                  kin/secrets — SHARED vars generators (k3s-token, per-bucket Garage keys) — role default @ tags.all (present on EVERY host)
     k3s/                      kin/k3s — roles.server (clusterInit, Longhorn chart, etcd-s3) + roles.agent (join, derives serverAddr). base.nix = shared node baseline (firewall, atlas hosts-pin, openiscsi, Longhorn host prereqs) imported by both roles
     tailscale/                kin/tailscale — role default @ tags.all; authkey generator (shared, prompted)
     monitoring/               kin/monitoring — kube-prometheus-stack via helm; role default @ tags.k3s-server; grafana-admin generator
@@ -41,7 +41,7 @@ modules/
     internal-tls/             kin/internal-tls — cert-manager, approver-policy and trust-manager; role default @ tags.k3s-server. Keep the internal-ca generator stable (see docs/internal-tls.md).
     postgres/                 kin/postgres — namespace-scoped CloudNativePG; role default @ tags.k3s-server (see docs/postgres.md).
     k3s/encrypted-volumes.nix  Server-only Longhorn classes with nightly backups. Never regenerate postgres-volume-key or azurite-volume-key: existing volumes and backups need their original keys.
-vars/shared/<gen>/            sops-encrypted shared vars (k3s-token, garage-backup-key, tailscale)
+vars/shared/<gen>/            sops-encrypted shared vars (k3s-token, garage-*-key, tailscale)
 vars/per-machine/<h>/<gen>/   per-machine vars (openssh host keys, user-password-*, state-version, garage-rpc-secret on lenny, ...)
 sops/machines/<h>/key.json    per-host age recipient — EQ13: from ssh host key; fresh installs: clan-generated
 sops/users/aodhan/key.json    admin recipient
@@ -99,7 +99,7 @@ only see tracked files).
 - **Shared secrets go in a service whose role covers EVERY consuming machine.**
   A `clan.core.vars.generators.*` declared in a `perInstance` only exists on that
   role's member machines. For a secret consumed across hosts (k3s-token,
-  garage-backup-key), declare it in `kin/secrets` (role default @ `tags.all`), so
+  garage-longhorn-key), declare it in `kin/secrets` (role default @ `tags.all`), so
   it exists on every node unconditionally. A generator scoped to a single-host
   service (grafana-admin on the server, garage-rpc-secret on lenny) is fine
   inside that service's `perInstance` — the consuming host == the running host.
@@ -139,8 +139,9 @@ clan vars generate                    # (re)mint vars; needs admin age key prese
 
 - **Shared** generators live in `kin/secrets` (role default @ `tags.all`,
   `share = true`): `k3s-token` → `vars/shared/k3s-token/token/secret`,
-  `garage-backup-key` → shared S3 creds consumed by atlas (Longhorn/etcd backups)
-  AND lenny (Garage). Every machine reads e.g.
+  `garage-{longhorn,etcd,loki,openbao}-key` → separate S3 credentials loaded by
+  atlas and imported on lenny. Provision Lenny before switching Atlas. Keep
+  `garage-backup-key` for rollback only (see docs/garage-keys.md). Every machine reads e.g.
   `config.clan.core.vars.generators.k3s-token.files."token".path` (resolves
   on-host to `/run/secrets/vars/k3s-token/token`).
 - **Per-service** generators sit in their own service's `perInstance`:

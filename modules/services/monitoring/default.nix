@@ -140,8 +140,7 @@
                       --dry-run=client -o yaml | k3s kubectl apply -f -
                   '';
                 };
-                # Garage S3 creds for Loki chunk storage. Same shared
-                # garage-backup-key as Longhorn/etcd; Loki reads them from env
+                # The Loki key has access only to loki-chunks. Loki reads it from env
                 # (singleBinary.extraEnvFrom) so they never enter the nix store.
                 loki-s3-secret = {
                   description = "Sync Garage S3 credentials into the loki-s3 k8s Secret";
@@ -160,10 +159,10 @@
                       | k3s kubectl apply -f -
                     k3s kubectl -n monitoring create secret generic loki-s3 \
                       --from-file=AWS_ACCESS_KEY_ID=${
-                        config.clan.core.vars.generators.garage-backup-key.files."access-key-id".path
+                        config.clan.core.vars.generators.garage-loki-key.files."access-key-id".path
                       } \
                       --from-file=AWS_SECRET_ACCESS_KEY=${
-                        config.clan.core.vars.generators.garage-backup-key.files."secret-access-key".path
+                        config.clan.core.vars.generators.garage-loki-key.files."secret-access-key".path
                       } \
                       --dry-run=client -o yaml | k3s kubectl apply -f -
                   '';

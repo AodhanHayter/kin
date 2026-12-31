@@ -166,10 +166,10 @@
                   | k3s kubectl apply -f -
                 k3s kubectl -n longhorn-system create secret generic longhorn-backup-credentials \
                   --from-file=AWS_ACCESS_KEY_ID=${
-                    config.clan.core.vars.generators.garage-backup-key.files."access-key-id".path
+                    config.clan.core.vars.generators.garage-longhorn-key.files."access-key-id".path
                   } \
                   --from-file=AWS_SECRET_ACCESS_KEY=${
-                    config.clan.core.vars.generators.garage-backup-key.files."secret-access-key".path
+                    config.clan.core.vars.generators.garage-longhorn-key.files."secret-access-key".path
                   } \
                   --from-literal=AWS_ENDPOINTS=http://10.10.3.42:3900 \
                   --dry-run=client -o yaml | k3s kubectl apply -f -
@@ -191,10 +191,10 @@
                 k3s kubectl -n kube-system create secret generic etcd-s3-config \
                   --from-literal=etcd-s3-endpoint=10.10.3.42:3900 \
                   --from-file=etcd-s3-access-key=${
-                    config.clan.core.vars.generators.garage-backup-key.files."access-key-id".path
+                    config.clan.core.vars.generators.garage-etcd-key.files."access-key-id".path
                   } \
                   --from-file=etcd-s3-secret-key=${
-                    config.clan.core.vars.generators.garage-backup-key.files."secret-access-key".path
+                    config.clan.core.vars.generators.garage-etcd-key.files."secret-access-key".path
                   } \
                   --from-literal=etcd-s3-bucket=etcd-snapshots \
                   --from-literal=etcd-s3-region=garage \

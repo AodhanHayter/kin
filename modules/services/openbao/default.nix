@@ -44,7 +44,7 @@
             secretName = "openbao-unseal-key";
             s3SecretName = "openbao-snapshot-s3";
             unsealKey = config.clan.core.vars.generators.openbao.files."unseal-key".path;
-            s3Key = config.clan.core.vars.generators.garage-backup-key.files;
+            s3Key = config.clan.core.vars.generators.garage-openbao-key.files;
           in
           {
             clan.core.vars.generators.openbao = {
