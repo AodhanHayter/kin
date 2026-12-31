@@ -155,6 +155,12 @@ home-manager, neovim/tmux/zsh/prezto, fonts, and determinate-nix (with its
 `eval-cores`/snowfall-FUP nix options). GlusterFS peering + volume creation
 remain manual (out-of-band).
 
+## Cluster operations
+
+- [Private dashboard access](docs/private-monitoring.md) and [platform alerts](docs/alerts.md)
+- [OpenBao client migration](docs/internal-tls.md#openbao-clients) and [Garage key migration](docs/garage-keys.md)
+- [Rehearse k3s and OpenBao recovery](docs/control-plane-recovery.md)
+
 ## Encrypted development storage
 
 [Inspect backup records and prepare an isolated recovery rehearsal](docs/volume-recovery.md).

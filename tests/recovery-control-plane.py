@@ -1,9 +1,10 @@
 """Rehearse k3s control-plane recovery offline with synthetic data.
 
 Runs atlas's pinned k3s server in a disposable rootless namespace with no
-route off the host. Run it in `devenv shell` (for kubectl). It writes an encrypted Secret, takes an etcd snapshot, deletes
-the whole data dir, rejects a restore with the wrong token, restores with the
-right token and reads the Secret back. No cluster, credentials or real snapshots.
+route off the host. Run it in `devenv shell` (for kubectl). It writes an
+encrypted Secret, takes an etcd snapshot, deletes the whole data dir, rejects
+a restore with the wrong token, restores with the right token and reads the
+Secret back. No cluster, credentials or real snapshots.
 """
 
 import base64
@@ -28,6 +29,8 @@ if os.environ.get("KIN_RECOVERY_NS") != "1":
     os.execvpe("unshare", ["unshare", "-Urnmpf", "--mount-proc", sys.executable, __file__],
                {**os.environ, "KIN_RECOVERY_NS": "1", "KIN_K3S": k3s})
 
+if os.getpid() != 1:
+    sys.exit("Refusing to change networking outside the disposable PID namespace")
 k3s = os.environ["KIN_K3S"]
 # The API server rejects a loopback endpoint, so give it a TEST-NET address on a dummy link.
 for ip in [["link", "set", "lo", "up"], ["link", "add", "kin0", "type", "dummy"],
