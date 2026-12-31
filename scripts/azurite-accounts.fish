@@ -9,10 +9,11 @@ set -l k kubectl --context $argv[1]
 $k get namespace fissio-storage >/dev/null; or exit 1
 
 # Keep the short-lived JWT on stdin and the generated account keys inside OpenBao's pod.
-$k -n openbao create token openbao-admin --duration=5m | $k -n openbao exec -i openbao-0 -- sh -ec '
+$k -n openbao create token openbao-admin --duration=10m | $k -n openbao exec -i openbao-0 -- sh -ec '
     set -o pipefail
     token=$(tr -d "\n" | bao write -field=token auth/kubernetes/login role=admin jwt=-)
     export BAO_TOKEN="$token"
+    trap "bao token revoke -self >/dev/null" EXIT
     path=fissio/dev/storage/azurite
     version=0
     if [ "$1" = rotate ]; then
