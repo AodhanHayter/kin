@@ -5,8 +5,7 @@
 # consuming host missing the secret is not.
 #
 #   k3s-token         — shared k3s join token (server + all agents).
-#   garage-backup-key — shared S3 creds: consumed by atlas (Longhorn backups +
-#                       etcd snapshots) AND lenny (Garage import).
+#   garage-*-key      — one S3 key per bucket, imported on lenny and used by atlas.
 #   nix-cache-key     — harmonia binary-cache keypair: sign-key signs on the
 #                       cache server (atlas), pub-key trusted by every client.
 { ... }:
@@ -23,6 +22,21 @@
       {
         nixosModule =
           { pkgs, ... }:
+          let
+            garageKey = {
+              share = true;
+              files."access-key-id".secret = true;
+              files."secret-access-key".secret = true;
+              runtimeInputs = [ pkgs.openssl ];
+              # Garage's native format: GK + 24 random hex digits and a 64-hex secret.
+              script = ''
+                id=$(openssl rand -hex 12)
+                secret=$(openssl rand -hex 32)
+                printf 'GK%s' "$id" > "$out"/access-key-id
+                printf '%s' "$secret" > "$out"/secret-access-key
+              '';
+            };
+          in
           {
             clan.core.vars.generators.k3s-token = {
               share = true; # one value, shared across all nodes
@@ -33,17 +47,12 @@
               '';
             };
 
-            clan.core.vars.generators.garage-backup-key = {
-              share = true;
-              files."access-key-id".secret = true;
-              files."secret-access-key".secret = true;
-              runtimeInputs = [ pkgs.openssl ];
-              # Garage key-import expects its native format: GK + 24 hex, 64-hex secret.
-              script = ''
-                printf 'GK%s' "$(openssl rand -hex 12)" > "$out"/access-key-id
-                printf '%s' "$(openssl rand -hex 32)" > "$out"/secret-access-key
-              '';
-            };
+            # Keep the old key during rollout. No existing key is regenerated.
+            clan.core.vars.generators.garage-backup-key = garageKey;
+            clan.core.vars.generators.garage-longhorn-key = garageKey;
+            clan.core.vars.generators.garage-etcd-key = garageKey;
+            clan.core.vars.generators.garage-openbao-key = garageKey;
+            clan.core.vars.generators.garage-loki-key = garageKey;
 
             # harmonia binary-cache signing keypair. sign-key is consumed by the
             # cache server (atlas) to sign served paths; pub-key (non-secret, so

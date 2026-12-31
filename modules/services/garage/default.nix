@@ -2,9 +2,8 @@
 # backup target for Longhorn volume backups, k3s etcd and OpenBao snapshots.
 # Single node, replication factor 1. Data lives on the 1 TB HDD (disko mounts /var/lib/garage).
 #
-# The RPC secret is a per-instance var; the S3 key is the shared
-# garage-backup-key from kin/secrets (also imported into Garage on atlas's
-# behalf). A oneshot provisions the layout, buckets and key on boot, so a
+# The RPC secret is a per-instance var. Each bucket has a separate S3 key
+# from kin/secrets. A oneshot provisions the layout, buckets and keys on boot, so a
 # rebuilt lenny converges without manual `garage` commands. Assigned to a single
 # machine (lenny) via the instance in clan.nix.
 { ... }:
@@ -36,6 +35,12 @@
               rpc_bind_addr = "[::]:3901";
               rpc_public_addr = "127.0.0.1:3901";
 
+              # Import key material over a root-only socket, never in CLI arguments.
+              admin = {
+                api_bind_addr = "/run/garage-admin/api.sock";
+                admin_token_file = "/run/garage-admin/token";
+              };
+
               s3_api = {
                 s3_region = "garage";
                 api_bind_addr = "[::]:3900";
@@ -47,8 +52,12 @@
             configFile = (pkgs.formats.toml { }).generate "garage-cli.toml" garageSettings;
 
             rpcEnvPath = config.clan.core.vars.generators.garage-rpc-secret.files."env".path;
-            accessKeyPath = config.clan.core.vars.generators.garage-backup-key.files."access-key-id".path;
-            secretKeyPath = config.clan.core.vars.generators.garage-backup-key.files."secret-access-key".path;
+            buckets = {
+              longhorn = "longhorn-backups";
+              etcd = "etcd-snapshots";
+              loki = "loki-chunks";
+              openbao = "openbao-snapshots";
+            };
           in
           {
             # RPC secret — consumed only by this node, so scoped to the instance.
@@ -73,22 +82,38 @@
             # default DynamicUser=true makes systemd try to replace it with a
             # symlink into /var/lib/private, which fails with "Device or resource
             # busy" — run as root instead so the mountpoint can stay.
-            systemd.services.garage.serviceConfig.DynamicUser = lib.mkForce false;
+            systemd.services.garage = {
+              serviceConfig = {
+                DynamicUser = lib.mkForce false;
+                RuntimeDirectory = "garage-admin";
+                RuntimeDirectoryMode = "0700";
+              };
+              preStart = ''
+                umask 077
+                ${pkgs.openssl}/bin/openssl rand -hex 32 > /run/garage-admin/token
+                printf 'Authorization: Bearer %s\n' "$(< /run/garage-admin/token)" > /run/garage-admin/auth
+              '';
+            };
 
             # S3 API for Longhorn / k3s on the other nodes.
             networking.firewall.allowedTCPPorts = [ 3900 ];
 
             systemd.services.garage-provision = {
-              description = "Provision Garage layout, buckets and backup key";
+              description = "Provision Garage layout, buckets and per-bucket keys";
               wantedBy = [ "multi-user.target" ];
               after = [ "garage.service" ];
               wants = [ "garage.service" ];
-              path = [ config.services.garage.package ];
+              path = [
+                config.services.garage.package
+                pkgs.curl
+                pkgs.jq
+              ];
               serviceConfig = {
                 Type = "oneshot";
                 RemainAfterExit = true;
               };
               script = ''
+                set -euo pipefail
                 export GARAGE_CONFIG_FILE=${configFile}
                 set -a
                 . ${rpcEnvPath}
@@ -107,19 +132,33 @@
                   garage layout apply --version "$version"
                 fi
 
-                access=$(cat ${accessKeyPath})
-                secret=$(cat ${secretKeyPath})
-                garage key info "$access" >/dev/null 2>&1 \
-                  || garage key import --yes -n kin-backup "$access" "$secret"
-
-                # Decide from the full list, and abort if listing fails: a failed
-                # `bucket info` lookup at boot once re-created every bucket, hiding
-                # the existing backups behind empty ones of the same name.
+                # A failed lookup must never recreate buckets and hide existing backups.
                 buckets=$(garage bucket list)
-                for bucket in longhorn-backups etcd-snapshots loki-chunks openbao-snapshots; do
-                  grep -qwF -- "$bucket" <<<"$buckets" || garage bucket create "$bucket"
-                  garage bucket allow "$bucket" --read --write --key "$access"
-                done
+                keys=$(garage key list)
+                provision() {
+                  local name=$1 bucket=$2 id=$3 secret=$4
+                  if ! grep -qwF -- "$bucket" <<<"$buckets"; then
+                    garage bucket create "$bucket" >/dev/null
+                  fi
+                  if ! grep -qwF -- "$name" <<<"$keys"; then
+                    jq -n --arg name "$name" --rawfile accessKeyId "$id" --rawfile secretAccessKey "$secret" \
+                      '{$name, $accessKeyId, $secretAccessKey}' \
+                      | curl -fsS --unix-socket /run/garage-admin/api.sock -H @/run/garage-admin/auth \
+                          --json @- http://localhost/v2/ImportKey -o /dev/null
+                  fi
+                  # Refuse a name collision before granting any permission.
+                  test "$(garage key info "$name" | sed -n 's/^Key ID:[[:space:]]*//p')" = "$(< "$id")"
+                  garage bucket allow "$bucket" --read --write --key "$name" >/dev/null
+                }
+                ${lib.concatStringsSep "\n" (
+                  lib.mapAttrsToList (
+                    name: bucket:
+                    let
+                      key = config.clan.core.vars.generators."garage-${name}-key".files;
+                    in
+                    "provision kin-${name} ${bucket} ${key."access-key-id".path} ${key."secret-access-key".path}"
+                  ) buckets
+                )}
               '';
             };
           };
