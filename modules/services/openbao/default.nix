@@ -56,11 +56,37 @@
               '';
             };
 
+            services.k3s.manifests.openbao-certificate.content = {
+              apiVersion = "cert-manager.io/v1";
+              kind = "Certificate";
+              metadata = {
+                name = "openbao-server";
+                inherit namespace;
+              };
+              spec = {
+                secretName = "openbao-server";
+                issuerRef = {
+                  name = "kin-internal";
+                  kind = "ClusterIssuer";
+                };
+                dnsNames = [ "openbao.openbao.svc.cluster.local" ];
+                duration = "2160h";
+                usages = [
+                  "digital signature"
+                  "server auth"
+                ];
+                privateKey.rotationPolicy = "Always";
+              };
+            };
+
             services.k3s.manifests.openbao.content = [
               {
                 apiVersion = "v1";
                 kind = "Namespace";
-                metadata.name = namespace;
+                metadata = {
+                  name = namespace;
+                  labels."kin.local/internal-tls" = "enabled";
+                };
               }
               {
                 apiVersion = "v1";
@@ -90,11 +116,23 @@
                       updateStrategyType: RollingUpdate
                       dataStorage:
                         size: 2Gi
+                      service:
+                        extraPorts:
+                          - name: https-api
+                            port: 8243
+                            targetPort: 8243
                       volumes:
+                        - name: server-tls
+                          secret:
+                            secretName: openbao-server
+                            defaultMode: 288 # 0440
                         - name: unseal-key
                           secret:
                             secretName: ${secretName}
                       volumeMounts:
+                        - name: server-tls
+                          mountPath: /openbao/tls
+                          readOnly: true
                         - name: unseal-key
                           mountPath: /openbao/unseal
                           readOnly: true
@@ -114,6 +152,14 @@
                               tls_disable = 1
                               address = "[::]:8200"
                               cluster_address = "[::]:8201"
+                            }
+
+                            listener "tcp" {
+                              address = "[::]:8243"
+                              cluster_address = "[::]:8244"
+                              tls_cert_file = "/openbao/tls/tls.crt"
+                              tls_key_file = "/openbao/tls/tls.key"
+                              tls_auto_reload = true
                             }
 
                             storage "raft" {
