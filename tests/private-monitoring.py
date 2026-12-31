@@ -14,11 +14,11 @@ base = '.#nixosConfigurations.atlas.config.systemd'
 subprocess.run(['nix', 'build', '--no-link', f'{base}.units."nginx.service".unit'], cwd=root, check=True)
 units = json.loads(subprocess.check_output([
     'nix', 'eval', '--json', f'{base}.services', '--apply',
-    '''s: builtins.mapAttrs (_: v: v.serviceConfig.ExecStart)
+    '''s: builtins.mapAttrs (_: v: { inherit (v) after postStart; inherit (v.serviceConfig) ExecStart; })
       (builtins.intersectAttrs { nginx = {}; monitoring-serve-grafana = {};
         monitoring-serve-prometheus = {}; monitoring-serve-alertmanager = {}; } s)''',
 ], cwd=root))
-nginx, _, conf = shlex.split(units['nginx'])
+nginx, _, conf = shlex.split(units['nginx']['ExecStart'])
 config = Path(conf).read_text()
 host = 'atlas-1.tail30507a.ts.net'
 owner = 'Tailscale-User-Login: aodhan.hayter@gmail.com'
@@ -37,10 +37,16 @@ class Dashboard(BaseHTTPRequestHandler):
 with tempfile.TemporaryDirectory() as tmp, HTTPServer(('127.0.0.1', 0), Dashboard) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     assert config.count('listen ') == len(ports)
+    previous = None
     for name, port in ports.items():
         socket = f'unix:/run/nginx/{name}.sock'
         assert f'listen {socket} ' in config
-        assert units[f'monitoring-serve-{name}'].endswith(f'/tailscale serve --yes --https={port} {socket}')
+        unit = units[f'monitoring-serve-{name}']
+        assert unit['ExecStart'].endswith(f'/tailscale serve --yes --https={port} {socket}')
+        assert socket in unit['postStart']
+        if previous:
+            assert previous in unit['after']
+        previous = f'monitoring-serve-{name}.service'
         dns = f'kube-prometheus-stack-{name}.monitoring.svc.cluster.local'
         assert dns in config
         config = config.replace(dns, '127.0.0.1').replace(
