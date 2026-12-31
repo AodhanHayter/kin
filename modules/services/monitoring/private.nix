@@ -11,6 +11,8 @@ let
   tailscale = "${config.services.tailscale.package}/bin/tailscale";
 in
 {
+  imports = [ ./admin-ca.nix ];
+
   services.nginx = {
     enable = true;
     appendHttpConfig = lib.concatMapStrings (port: ''
