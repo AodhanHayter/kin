@@ -39,7 +39,8 @@ modules/
     openbao/                  kin/openbao — OpenBao via helm, app secrets only (platform secrets stay in clan vars); role default @ tags.k3s-server; unseal-key generator (never regenerate)
     external-secrets/         kin/external-secrets — ESO via helm; each app uses a namespaced `SecretStore` and its own OpenBao role (see `gl-trueup`); role default @ tags.k3s-server
     internal-tls/             kin/internal-tls — cert-manager, approver-policy and trust-manager; role default @ tags.k3s-server. Keep the internal-ca generator stable (see docs/internal-tls.md).
-    postgres/                 kin/postgres — namespace-scoped CloudNativePG and encrypted Longhorn storage; role default @ tags.k3s-server. Never regenerate postgres-volume-key (see docs/postgres.md).
+    postgres/                 kin/postgres — namespace-scoped CloudNativePG; role default @ tags.k3s-server (see docs/postgres.md).
+    k3s/encrypted-volumes.nix  Server-only Longhorn classes with nightly backups. Never regenerate postgres-volume-key or azurite-volume-key: existing volumes and backups need their original keys.
 vars/shared/<gen>/            sops-encrypted shared vars (k3s-token, garage-backup-key, tailscale)
 vars/per-machine/<h>/<gen>/   per-machine vars (openssh host keys, user-password-*, state-version, garage-rpc-secret on lenny, ...)
 sops/machines/<h>/key.json    per-host age recipient — EQ13: from ssh host key; fresh installs: clan-generated

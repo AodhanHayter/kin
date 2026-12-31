@@ -43,7 +43,10 @@
             ...
           }:
           {
-            imports = [ ./base.nix ];
+            imports = [
+              ./base.nix
+              ./encrypted-volumes.nix
+            ];
 
             # Server-only ports (agents dial out; they listen on none of these).
             networking.firewall.allowedTCPPorts = [
