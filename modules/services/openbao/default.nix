@@ -79,6 +79,45 @@
               };
             };
 
+            # One server. Only the ESO controller and local snapshot jobs need the API.
+            services.k3s.manifests.openbao-ingress.content = {
+              apiVersion = "networking.k8s.io/v1";
+              kind = "NetworkPolicy";
+              metadata = {
+                name = "openbao-clients";
+                inherit namespace;
+              };
+              spec = {
+                podSelector.matchLabels = {
+                  "app.kubernetes.io/instance" = "openbao";
+                  component = "server";
+                };
+                policyTypes = [ "Ingress" ];
+                ingress = [
+                  {
+                    from = [
+                      {
+                        namespaceSelector.matchLabels."kubernetes.io/metadata.name" = "external-secrets";
+                        podSelector.matchLabels."app.kubernetes.io/name" = "external-secrets";
+                      }
+                      {
+                        podSelector.matchLabels = {
+                          "app.kubernetes.io/instance" = "openbao";
+                          "app.kubernetes.io/component" = "snapshot-agent";
+                        };
+                      }
+                    ];
+                    ports = [
+                      {
+                        protocol = "TCP";
+                        port = 8243;
+                      }
+                    ];
+                  }
+                ];
+              };
+            };
+
             services.k3s.manifests.openbao.content = [
               {
                 apiVersion = "v1";
@@ -139,6 +178,7 @@
                       ha:
                         enabled: true
                         replicas: 1
+                        apiAddr: https://openbao.openbao.svc.cluster.local:8243
                         # With one replica the budget is 0, which blocks node drains.
                         disruptionBudget:
                           enabled: false
@@ -150,7 +190,8 @@
 
                             listener "tcp" {
                               tls_disable = 1
-                              address = "[::]:8200"
+                              # Exec readiness probe and in-pod bao CLI only.
+                              address = "127.0.0.1:8200"
                               cluster_address = "[::]:8201"
                             }
 

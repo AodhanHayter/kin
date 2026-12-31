@@ -49,6 +49,14 @@ devenv shell -- python3 tests/internal-tls.py CONTEXT
 
 If a request stays pending, check the namespace label and `kubectl describe certificaterequest -n <namespace> <name>`. Automatic approval is disabled cluster-wide. A new issuer needs its own approval policy. Do not approve a pending request just to clear it.
 
+## OpenBao clients
+
+The External Secrets controller and the OpenBao snapshot job use `https://openbao.openbao.svc.cluster.local:8243`. They trust the public CA in the `kin-internal` ConfigMap. The server accepts traffic from those pods only. A client namespace does not need direct access to OpenBao. The readiness probe and local CLI use HTTP on the pod's loopback interface.
+
+When migrating from HTTP, deploy the client changes before restricting the server. Wait for `configmap/kin-internal` in `gl-trueup` and `openbao`. Confirm that all three ExternalSecrets refresh and a new snapshot job succeeds. Inspect the CronJob's explicit `BAO_ADDR` variable, which overrides the chart's HTTP default in the ConfigMap. If either client fails, fix its CA or endpoint before continuing.
+
+After the server rollout, repeat both checks. If you must roll back, restore the previous listener and ingress access before reverting the clients. Do not remove the CA bundle. Before adding a second OpenBao server, allow peer traffic and review the advertised service address.
+
 ## Protect and replace the CA
 
 Atlas syncs the `internal-ca` clan variable into the `cert-manager/kin-internal` TLS Secret. The private key is encrypted in Git. Protect access to the live Secret and the cluster backups as access to the signing key. Keep this CA separate from the Kubernetes API CA.

@@ -17,7 +17,7 @@ This stage needs no access to the application repository. Do not register a GitH
    kubectl --context $ctx -n openbao wait --for=condition=Ready certificate/openbao-server --timeout=3m
    ```
 
-3. After the approved cluster update, allow a short interruption while the single OpenBao server restarts. Confirm that `openbao-0` is unsealed and the existing ExternalSecrets still refresh. Port 8243 adds HTTPS. Existing clients still use port 8200. If the server cannot start, revert the chart change without replacing its data or unseal key.
+3. After the approved cluster update, allow a short interruption while the single OpenBao server restarts. Confirm that `openbao-0` is unsealed and the existing ExternalSecrets still refresh. The External Secrets controller and snapshot jobs use HTTPS on port 8243. Only processes inside the server pod can use HTTP on port 8200. If the server cannot start, revert the chart change without replacing its data or unseal key.
 4. Confirm that `azurite-encrypted`, the immutable `longhorn-system/azurite-volume-key` Secret and the `nightly-backup` job exist. Never regenerate the Clan volume key. Keep its encrypted source and your recovery key separate from the backups.
 
 Stop here until the application deployment is approved. No Azurite volume or pod is needed at this stage.
