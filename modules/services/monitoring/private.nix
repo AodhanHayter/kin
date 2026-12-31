@@ -11,22 +11,36 @@ let
   tailscale = "${config.services.tailscale.package}/bin/tailscale";
 in
 {
-  imports = [ ./admin-ca.nix ];
+  imports = [
+    ./admin-ca.nix
+    ./admin-https.nix
+  ];
 
   services.nginx = {
     enable = true;
-    appendHttpConfig = lib.concatMapStrings (port: ''
-      map $http_origin $bad_origin_${toString port} {
-        default 1;
-        "" 0;
-        "https://atlas-1.tail30507a.ts.net:${toString port}" 0;
-      }
-    '') (lib.attrValues dashboards);
+    appendHttpConfig = lib.concatStrings (
+      lib.mapAttrsToList (
+        name: port:
+        let
+          host = "${if name == "alertmanager" then "alerts" else name}.kin.internal";
+        in
+        ''
+          map $host $dashboard_host_${toString port} {
+            default atlas-1.tail30507a.ts.net:${toString port};
+            ${host} ${host};
+          }
+          map $http_origin $expected_origin_${toString port} {
+            default https://$dashboard_host_${toString port};
+            "" "";
+          }
+        ''
+      ) dashboards
+    );
     virtualHosts = lib.mapAttrs (name: port: {
       listen = [ { addr = socket name; } ];
       extraConfig = ''
         access_log off;
-        if ($bad_origin_${toString port}) { return 403; }
+        if ($http_origin != $expected_origin_${toString port}) { return 403; }
         if ($http_tailscale_user_login != "aodhan.hayter@gmail.com") { return 403; }
       '';
       locations."/" = {
@@ -34,7 +48,7 @@ in
         extraConfig = ''
           resolver 10.43.0.10 ipv6=off valid=30s;
           set $dashboard kube-prometheus-stack-${name}.monitoring.svc.cluster.local;
-          proxy_set_header Host atlas-1.tail30507a.ts.net:${toString port};
+          proxy_set_header Host $dashboard_host_${toString port};
           proxy_set_header X-Forwarded-Proto https;
           proxy_set_header Tailscale-User-Login "";
         '';

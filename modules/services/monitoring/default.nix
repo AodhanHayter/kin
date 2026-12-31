@@ -171,6 +171,8 @@
                       grafana.ini:
                         server:
                           root_url: https://atlas-1.tail30507a.ts.net:3000/
+                        live:
+                          allowed_origins: https://grafana.kin.internal,https://atlas-1.tail30507a.ts.net:3000
                         security:
                           cookie_secure: true
                       persistence:
