@@ -155,6 +155,12 @@ home-manager, neovim/tmux/zsh/prezto, fonts, and determinate-nix (with its
 `eval-cores`/snowfall-FUP nix options). GlusterFS peering + volume creation
 remain manual (out-of-band).
 
+## Encrypted development storage
+
+[Inspect backup records and prepare an isolated recovery rehearsal](docs/volume-recovery.md).
+See [PostgreSQL](docs/postgres.md) for database checks and
+[Blob storage](docs/azurite.md) for the cluster-only preparation steps.
+
 ## Homebridge
 
 See [Homebridge setup](docs/homebridge.md) for deployment, UniFi firewall rules,
