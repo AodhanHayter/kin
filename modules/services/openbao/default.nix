@@ -3,7 +3,7 @@
 # runs inside the cluster, so it can't hold what the cluster needs to start.
 #
 # One replica, raft storage on a Longhorn PVC, reachable in-cluster only:
-#   http://openbao.openbao.svc.cluster.local:8200
+#   https://openbao.openbao.svc.cluster.local:8243 (CA: kin-internal/ca.crt)
 #
 # Unsealing: the static seal reads its key from a clan var at every start. LOSE
 # THE KEY AND THE DATA + EVERY SNAPSHOT ARE UNREADABLE. Keep an offline copy of
@@ -231,6 +231,18 @@
                       enabled: true
                       schedule: "23 */6 * * *"
                       s3CredentialsSecret: ${s3SecretName}
+                      # Override the chart's HTTP envFrom value. Mount only the public CA.
+                      extraEnvironmentVars:
+                        BAO_ADDR: https://openbao.openbao.svc.cluster.local:8243
+                        BAO_CACERT: /trust/ca.crt
+                      extraVolumes:
+                        - name: trust
+                          configMap:
+                            name: kin-internal
+                      extraVolumeMounts:
+                        - name: trust
+                          mountPath: /trust
+                          readOnly: true
                       config:
                         s3Host: 10.10.3.42:3900 # Garage on lenny
                         s3Bucket: openbao-snapshots

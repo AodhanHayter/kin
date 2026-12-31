@@ -60,6 +60,7 @@
                   name = namespace;
                   # The repo's manifests can't ask for privileged or host access.
                   labels."pod-security.kubernetes.io/enforce" = "restricted";
+                  labels."kin.local/internal-tls" = "enabled";
                 };
               }
               # What Flux may do for this repo: these kinds, in this namespace.
@@ -168,7 +169,12 @@
                   inherit namespace;
                 };
                 spec.provider.vault = {
-                  server = "http://openbao.openbao.svc.cluster.local:8200";
+                  server = "https://openbao.openbao.svc.cluster.local:8243";
+                  caProvider = {
+                    type = "ConfigMap";
+                    name = "kin-internal";
+                    key = "ca.crt";
+                  };
                   path = "secret";
                   version = "v2";
                   auth.kubernetes = {
