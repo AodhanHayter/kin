@@ -18,7 +18,6 @@
         nixosModule =
           {
             config,
-            lib,
             pkgs,
             ...
           }:
@@ -60,116 +59,88 @@
               10257 # kube-controller-manager metrics (https)
               10259 # kube-scheduler metrics (https)
               2381 # etcd metrics (http)
-              80 # traefik ingress (svclb) — grafana.local / prometheus.local
+              80 # traefik ingress (svclb) — Homebridge
               443 # traefik ingress (svclb)
             ];
 
-            # mDNS aliases for the ingress hostnames. Traefik routes on Host
-            # header; these make grafana.local / prometheus.local resolve to
-            # atlas without a LAN DNS server. avahi-publish blocks, so
-            # Restart=always. avahi denies client entry groups unless
-            # user-service publishing is on.
+            # Homebridge still publishes its own mDNS alias.
             services.avahi.publish.userServices = true;
-            systemd.services =
-              lib.genAttrs
-                (map (n: "avahi-alias-${n}") [
-                  "grafana"
-                  "prometheus"
-                  "alertmanager"
-                ])
-                (
-                  unit:
-                  let
-                    name = lib.removePrefix "avahi-alias-" unit;
-                  in
-                  {
-                    description = "mDNS alias ${name}.local -> atlas";
-                    after = [ "avahi-daemon.service" ];
-                    requires = [ "avahi-daemon.service" ];
-                    wantedBy = [ "multi-user.target" ];
-                    serviceConfig = {
-                      ExecStart = "${pkgs.avahi}/bin/avahi-publish -a -R ${name}.local 10.10.3.100";
-                      Restart = "always";
-                      RestartSec = 5;
-                    };
-                  }
-                )
-              // {
-                # Same pattern as longhorn-backup-credentials: secrets reach k8s
-                # via kubectl at activation, never via manifests.
-                grafana-admin-secret = {
-                  description = "Sync Grafana admin credentials into a k8s Secret";
-                  wantedBy = [ "multi-user.target" ];
-                  after = [ "k3s.service" ];
-                  wants = [ "k3s.service" ];
-                  path = [ config.services.k3s.package ];
-                  serviceConfig = {
-                    Type = "oneshot";
-                    RemainAfterExit = true;
-                  };
-                  script = ''
-                    export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-                    until k3s kubectl get --raw /readyz >/dev/null 2>&1; do sleep 5; done
-                    k3s kubectl create namespace monitoring --dry-run=client -o yaml \
-                      | k3s kubectl apply -f -
-                    k3s kubectl -n monitoring create secret generic grafana-admin \
-                      --from-literal=admin-user=admin \
-                      --from-file=admin-password=${
-                        config.clan.core.vars.generators.grafana-admin.files."password".path
-                      } \
-                      --dry-run=client -o yaml | k3s kubectl apply -f -
-                  '';
+            systemd.services = {
+              # Same pattern as longhorn-backup-credentials: secrets reach k8s
+              # via kubectl at activation, never via manifests.
+              grafana-admin-secret = {
+                description = "Sync Grafana admin credentials into a k8s Secret";
+                wantedBy = [ "multi-user.target" ];
+                after = [ "k3s.service" ];
+                wants = [ "k3s.service" ];
+                path = [ config.services.k3s.package ];
+                serviceConfig = {
+                  Type = "oneshot";
+                  RemainAfterExit = true;
                 };
-                # SMTP app password -> k8s Secret, mounted into Alertmanager via
-                # alertmanagerSpec.secrets and read by smtp_auth_password_file.
-                alertmanager-smtp-secret = {
-                  description = "Sync Alertmanager SMTP password into a k8s Secret";
-                  wantedBy = [ "multi-user.target" ];
-                  after = [ "k3s.service" ];
-                  wants = [ "k3s.service" ];
-                  path = [ config.services.k3s.package ];
-                  serviceConfig = {
-                    Type = "oneshot";
-                    RemainAfterExit = true;
-                  };
-                  script = ''
-                    export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-                    until k3s kubectl get --raw /readyz >/dev/null 2>&1; do sleep 5; done
-                    k3s kubectl create namespace monitoring --dry-run=client -o yaml \
-                      | k3s kubectl apply -f -
-                    k3s kubectl -n monitoring create secret generic alertmanager-smtp \
-                      --from-file=password=${config.clan.core.vars.generators.alertmanager-smtp.files."password".path} \
-                      --dry-run=client -o yaml | k3s kubectl apply -f -
-                  '';
-                };
-                # The Loki key has access only to loki-chunks. Loki reads it from env
-                # (singleBinary.extraEnvFrom) so they never enter the nix store.
-                loki-s3-secret = {
-                  description = "Sync Garage S3 credentials into the loki-s3 k8s Secret";
-                  wantedBy = [ "multi-user.target" ];
-                  after = [ "k3s.service" ];
-                  wants = [ "k3s.service" ];
-                  path = [ config.services.k3s.package ];
-                  serviceConfig = {
-                    Type = "oneshot";
-                    RemainAfterExit = true;
-                  };
-                  script = ''
-                    export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-                    until k3s kubectl get --raw /readyz >/dev/null 2>&1; do sleep 5; done
-                    k3s kubectl create namespace monitoring --dry-run=client -o yaml \
-                      | k3s kubectl apply -f -
-                    k3s kubectl -n monitoring create secret generic loki-s3 \
-                      --from-file=AWS_ACCESS_KEY_ID=${
-                        config.clan.core.vars.generators.garage-loki-key.files."access-key-id".path
-                      } \
-                      --from-file=AWS_SECRET_ACCESS_KEY=${
-                        config.clan.core.vars.generators.garage-loki-key.files."secret-access-key".path
-                      } \
-                      --dry-run=client -o yaml | k3s kubectl apply -f -
-                  '';
-                };
+                script = ''
+                  export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+                  until k3s kubectl get --raw /readyz >/dev/null 2>&1; do sleep 5; done
+                  k3s kubectl create namespace monitoring --dry-run=client -o yaml \
+                    | k3s kubectl apply -f -
+                  k3s kubectl -n monitoring create secret generic grafana-admin \
+                    --from-literal=admin-user=admin \
+                    --from-file=admin-password=${
+                      config.clan.core.vars.generators.grafana-admin.files."password".path
+                    } \
+                    --dry-run=client -o yaml | k3s kubectl apply -f -
+                '';
               };
+              # SMTP app password -> k8s Secret, mounted into Alertmanager via
+              # alertmanagerSpec.secrets and read by smtp_auth_password_file.
+              alertmanager-smtp-secret = {
+                description = "Sync Alertmanager SMTP password into a k8s Secret";
+                wantedBy = [ "multi-user.target" ];
+                after = [ "k3s.service" ];
+                wants = [ "k3s.service" ];
+                path = [ config.services.k3s.package ];
+                serviceConfig = {
+                  Type = "oneshot";
+                  RemainAfterExit = true;
+                };
+                script = ''
+                  export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+                  until k3s kubectl get --raw /readyz >/dev/null 2>&1; do sleep 5; done
+                  k3s kubectl create namespace monitoring --dry-run=client -o yaml \
+                    | k3s kubectl apply -f -
+                  k3s kubectl -n monitoring create secret generic alertmanager-smtp \
+                    --from-file=password=${config.clan.core.vars.generators.alertmanager-smtp.files."password".path} \
+                    --dry-run=client -o yaml | k3s kubectl apply -f -
+                '';
+              };
+              # The Loki key has access only to loki-chunks. Loki reads it from env
+              # (singleBinary.extraEnvFrom) so they never enter the nix store.
+              loki-s3-secret = {
+                description = "Sync Garage S3 credentials into the loki-s3 k8s Secret";
+                wantedBy = [ "multi-user.target" ];
+                after = [ "k3s.service" ];
+                wants = [ "k3s.service" ];
+                path = [ config.services.k3s.package ];
+                serviceConfig = {
+                  Type = "oneshot";
+                  RemainAfterExit = true;
+                };
+                script = ''
+                  export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+                  until k3s kubectl get --raw /readyz >/dev/null 2>&1; do sleep 5; done
+                  k3s kubectl create namespace monitoring --dry-run=client -o yaml \
+                    | k3s kubectl apply -f -
+                  k3s kubectl -n monitoring create secret generic loki-s3 \
+                    --from-file=AWS_ACCESS_KEY_ID=${
+                      config.clan.core.vars.generators.garage-loki-key.files."access-key-id".path
+                    } \
+                    --from-file=AWS_SECRET_ACCESS_KEY=${
+                      config.clan.core.vars.generators.garage-loki-key.files."secret-access-key".path
+                    } \
+                    --dry-run=client -o yaml | k3s kubectl apply -f -
+                '';
+              };
+            };
 
             services.k3s.manifests.monitoring.content = [
               {
@@ -196,8 +167,12 @@
                         userKey: admin-user
                         passwordKey: admin-password
                       ingress:
-                        enabled: true
-                        hosts: [grafana.local]
+                        enabled: false
+                      grafana.ini:
+                        server:
+                          root_url: https://atlas-1.tail30507a.ts.net:3000/
+                        security:
+                          cookie_secure: true
                       persistence:
                         enabled: true
                         size: 5Gi
@@ -218,10 +193,9 @@
 
                     prometheus:
                       ingress:
-                        enabled: true
-                        hosts: [prometheus.local]
-                        paths: ["/"]
+                        enabled: false
                       prometheusSpec:
+                        externalUrl: https://atlas-1.tail30507a.ts.net:9090/
                         retention: 15d
                         retentionSize: 25GB
                         storageSpec:
@@ -484,14 +458,9 @@
                     # routed to null so it doesn't email.
                     alertmanager:
                       ingress:
-                        enabled: true
-                        hosts: [alertmanager.local]
-                        paths: ["/"]
+                        enabled: false
                       alertmanagerSpec:
-                        # Base URL for "View in AlertManager" links in emails.
-                        # Reachable on the LAN via the alertmanager.local mDNS
-                        # alias + traefik ingress (same as grafana/prometheus).
-                        externalUrl: http://alertmanager.local
+                        externalUrl: https://atlas-1.tail30507a.ts.net:9093
                         secrets:
                           - alertmanager-smtp
                       config:
