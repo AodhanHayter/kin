@@ -1,87 +1,72 @@
-"""Local checks: python3 tests/private-monitoring.py (requires nix; no deployment).
+"""Test Atlas's generated nginx config with temporary sockets and a loopback backend."""
 
-Evaluates atlas with modules/services/monitoring/private.nix, so it passes
-before and after kin/monitoring imports it.
-"""
-
-import ipaddress
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import shlex
 import subprocess
+import tempfile
+import threading
+import time
 
 root = Path(__file__).resolve().parents[1]
-config = json.loads(subprocess.check_output([
-    "nix", "eval", "--json", "--impure", "--expr", f"""
-    let
-      flake = builtins.getFlake "{root}";
-      hosts = flake.nixosConfigurations;
-      base = hosts.atlas.config;
-      # Same store path as kin/monitoring's import, so the module system dedupes it.
-      atlas = (hosts.atlas.extendModules {{
-        modules = [ "${{flake}}/modules/services/monitoring/private.nix" ];
-      }}).config;
-      unit = atlas.systemd.services.monitoring-tailnet-serve;
-    in {{
-      manifests = atlas.services.k3s.manifests.monitoring-tailnet.content;
-      script = unit.script;
-      stop = unit.preStop;
-      after = unit.after;
-      tcp = atlas.networking.firewall.allowedTCPPorts;
-      baseTcp = base.networking.firewall.allowedTCPPorts;
-      udp = atlas.networking.firewall.allowedUDPPorts;
-      baseUdp = base.networking.firewall.allowedUDPPorts;
-      tailscale = atlas.services.tailscale.enable;
-      agents = map (name: {{
-        hasUnit = builtins.hasAttr "monitoring-tailnet-serve" hosts.${{name}}.config.systemd.services;
-        manifests = builtins.attrNames hosts.${{name}}.config.services.k3s.manifests;
-      }}) [ "apollo" "hermes" "lenny" "mbp" ];
-    }}
-    """,
+base = '.#nixosConfigurations.atlas.config.systemd'
+subprocess.run(['nix', 'build', '--no-link', f'{base}.units."nginx.service".unit'], cwd=root, check=True)
+units = json.loads(subprocess.check_output([
+    'nix', 'eval', '--json', f'{base}.services', '--apply',
+    '''s: builtins.mapAttrs (_: v: v.serviceConfig.ExecStart)
+      (builtins.intersectAttrs { nginx = {}; monitoring-serve-grafana = {};
+        monitoring-serve-prometheus = {}; monitoring-serve-alertmanager = {}; } s)''',
 ], cwd=root))
+nginx, _, conf = shlex.split(units['nginx'])
+config = Path(conf).read_text()
+host = 'atlas-1.tail30507a.ts.net'
+owner = 'Tailscale-User-Login: aodhan.hayter@gmail.com'
+ports = {'grafana': 3000, 'prometheus': 9090, 'alertmanager': 9093}
 
-assert config["tailscale"]
-# Adds no host ports: nothing new on the LAN, Traefik's 80/443 untouched.
-assert sorted(config["tcp"]) == sorted(config["baseTcp"])
-assert sorted(config["udp"]) == sorted(config["baseUdp"])
 
-services = {m["metadata"]["name"]: m for m in config["manifests"]}
-assert set(services) == {"grafana-tailnet", "prometheus-tailnet", "alertmanager-tailnet"}
-static_band = ipaddress.ip_network("10.43.0.0/24")
-cluster_ips = set()
-for name, service in services.items():
-    assert service["kind"] == "Service"
-    assert service["metadata"]["namespace"] == "monitoring"
-    spec = service["spec"]
-    assert spec["type"] == "ClusterIP"
-    assert "externalIPs" not in spec and "nodePort" not in spec["ports"][0]
-    ip = ipaddress.ip_address(spec["clusterIP"])
-    # Not kubernetes (.1) or kube-dns (.10).
-    assert ip in static_band and str(ip) not in {"10.43.0.1", "10.43.0.10"}
-    cluster_ips.add(str(ip))
-    assert len(spec["ports"]) == 1
-assert len(cluster_ips) == 3
-assert services["grafana-tailnet"]["spec"]["selector"] == {
-    "app.kubernetes.io/instance": "kube-prometheus-stack",
-    "app.kubernetes.io/name": "grafana",
-}
+class Dashboard(BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert 'Tailscale-User-Login' not in self.headers
+        assert self.headers['Host'] == host + ':' + self.path[1:]
+        assert self.headers['X-Forwarded-Proto'] == 'https'
+        self.send_response(204)
+        self.end_headers()
 
-expected = {
-    3000: f"http://{services['grafana-tailnet']['spec']['clusterIP']}:80",
-    9090: f"http://{services['prometheus-tailnet']['spec']['clusterIP']}:9090",
-    9093: f"http://{services['alertmanager-tailnet']['spec']['clusterIP']}:9093",
-}
-serve = sorted(line for line in config["script"].splitlines() if line.startswith("tailscale serve"))
-assert serve == sorted(
-    f"tailscale serve --bg --yes --https={port} {target}" for port, target in expected.items()
-), serve
-# Tailnet-only: no Funnel, no plain HTTP, and not the ports Traefik answers on.
-assert "funnel" not in config["script"] and "--http=" not in config["script"]
-assert not {80, 443} & set(expected)
-stop = sorted(line for line in config["stop"].splitlines() if line)
-assert stop == sorted(f"tailscale serve --https={port} off || true" for port in expected)
-assert "tailscaled.service" in config["after"]
 
-for agent in config["agents"]:
-    assert not agent["hasUnit"]
-    assert "monitoring-tailnet" not in agent["manifests"]
-print("private-monitoring: ok")
+with tempfile.TemporaryDirectory() as tmp, HTTPServer(('127.0.0.1', 0), Dashboard) as server:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    assert config.count('listen ') == len(ports)
+    for name, port in ports.items():
+        socket = f'unix:/run/nginx/{name}.sock'
+        assert f'listen {socket} ' in config
+        assert units[f'monitoring-serve-{name}'].endswith(f'/tailscale serve --yes --https={port} {socket}')
+        dns = f'kube-prometheus-stack-{name}.monitoring.svc.cluster.local'
+        assert dns in config
+        config = config.replace(dns, '127.0.0.1').replace(
+            f'http://$dashboard:{80 if name == "grafana" else port};', f'http://$dashboard:{server.server_port};')
+    path = Path(tmp) / 'nginx.conf'
+    path.write_text(config.replace('/run/nginx/', tmp + '/'))
+    proc = subprocess.Popen([nginx, '-e', 'stderr', '-p', tmp, '-c', path])
+    try:
+        for _ in range(100):
+            assert proc.poll() is None
+            if (Path(tmp) / 'nginx.pid').exists():
+                break
+            time.sleep(0.02)
+        for name, port in ports.items():
+            for headers, expected in [
+                ([], '403'), (['Tailscale-User-Login: other@example.org'], '403'),
+                ([owner, 'Origin: https://other.example.org'], '403'),
+                ([owner], '204'), ([owner, f'Origin: https://{host}:{port}'], '204'),
+            ]:
+                code = subprocess.check_output([
+                    'curl', '-q', '--unix-socket', f'{tmp}/{name}.sock', '--noproxy', '*',
+                    '--max-time', '3', '-sS', '-o', '/dev/null', '-w', '%{http_code}',
+                    *(f'-H{header}' for header in headers), f'http://localhost/{port}',
+                ], text=True)
+                assert code == expected, (name, headers, code)
+    finally:
+        proc.terminate()
+        proc.wait(5)
+print('private-monitoring: 3 dashboards, 6 owner requests accepted, 9 denied')

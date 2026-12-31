@@ -23,6 +23,8 @@
             ...
           }:
           {
+            imports = [ ./private.nix ];
+
             # Grafana admin password — consumed only here (server), so the
             # generator is scoped to this instance.
             clan.core.vars.generators.grafana-admin = {
