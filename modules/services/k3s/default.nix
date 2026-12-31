@@ -63,6 +63,9 @@
               tokenFile = config.clan.core.vars.generators.k3s-token.files."token".path;
 
               extraFlags = (map (san: "--tls-san=${san}") settings.tlsSans) ++ [
+                # Existing clusters need the k3s secrets-encrypt migration before switching.
+                "--secrets-encryption"
+
                 # Off-node etcd snapshots to Garage (default cadence: every 12h,
                 # keep 5). Credentials come from the etcd-s3-config secret, read at
                 # snapshot time — not from flags, which would land in the nix store.

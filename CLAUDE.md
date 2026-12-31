@@ -221,6 +221,13 @@ clan vars generate                    # (re)mint vars; needs admin age key prese
   on `k3s-token` → token mismatch until you wipe `/var/lib/rancher/k3s` on every
   node and let it rejoin (a full cluster reform). The on-disk path depends only
   on `(generator name, share, file)` — keep the name `k3s-token` + `share=true`.
+- **Keep `--secrets-encryption` on Atlas.** Check `k3s secrets-encrypt status`
+  before and after a restore. Keep the original server token separate from
+  the snapshots: it protects the bootstrap data, including the encryption key.
+  Snapshots from before migration can contain plaintext Secrets. Follow the
+  [single-server procedure](https://docs.k3s.io/cli/secrets-encrypt) for an
+  existing unencrypted cluster. Do not just toggle the flag or roll back to a
+  generation without it.
 - **Deploy target is `root@<host>.local`, key-only.** No password, no doas. Root
   authorized keys come from the `user-root` instance's `root-extras.nix` (which
   imports `modules/ssh-keys.nix`); a new deploy key must land in a prior
