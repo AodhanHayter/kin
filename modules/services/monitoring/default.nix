@@ -247,6 +247,50 @@
                               - source_labels: [__meta_kubernetes_node_name]
                                 target_label: instance
 
+                      # Platform exporters behind the alerts below. honorLabels keeps
+                      # the metrics' own namespace label (the Certificate's or
+                      # ExternalSecret's namespace) instead of the exporter's.
+                      additionalServiceMonitors:
+                        - name: cert-manager
+                          namespaceSelector:
+                            matchNames: [cert-manager]
+                          selector:
+                            matchLabels:
+                              app.kubernetes.io/name: cert-manager
+                              app.kubernetes.io/component: controller
+                          endpoints:
+                            - port: http-metrics
+                              honorLabels: true
+                        # Every longhorn-manager reports only the volumes and nodes it
+                        # owns, so scrape all endpoints of longhorn-backend.
+                        - name: longhorn
+                          namespaceSelector:
+                            matchNames: [longhorn-system]
+                          selector:
+                            matchLabels:
+                              app: longhorn-manager
+                          endpoints:
+                            - port: manager
+                      # The ESO chart ships no metrics Service; the controller pod
+                      # still serves :8080 on its named port.
+                      additionalPodMonitors:
+                        - name: external-secrets
+                          namespaceSelector:
+                            matchNames: [external-secrets]
+                          selector:
+                            matchLabels:
+                              app.kubernetes.io/name: external-secrets
+                          podMetricsEndpoints:
+                            - port: metrics
+                              honorLabels: true
+
+                    # OpenBao's service registration labels its pod with the seal
+                    # state; this exports it as kube_pod_labels{label_openbao_sealed}
+                    # so sealing can alert without OpenBao metrics auth.
+                    kube-state-metrics:
+                      metricLabelsAllowlist:
+                        - pods=[openbao-sealed]
+
                     # comin GitOps health alerts. additionalPrometheusRulesMap is
                     # rendered to a PrometheusRule by the chart, so its ruleSelector
                     # picks them up. instance = node hostname (from the relabel above).
@@ -303,6 +347,110 @@
                                 annotations:
                                   summary: "{{ $labels.instance }} needs reboot (comin)"
                                   description: "comin_need_to_reboot=1 for 6h on {{ $labels.instance }}; kernel/initrd change not active until reboot."
+
+                      # See docs/alerts.md for coverage and the chart rules these
+                      # deliberately do not repeat.
+                      cert-manager:
+                        groups:
+                          - name: cert-manager.rules
+                            rules:
+                              - alert: CertificateNotReady
+                                expr: max by (namespace, name) (certmanager_certificate_ready_status{condition!="True"}) == 1
+                                for: 15m
+                                labels:
+                                  severity: warning
+                                annotations:
+                                  summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} is not Ready"
+                                  description: "cert-manager reports Ready!=True for 15m. Check: kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }}"
+                              - alert: CertificateRenewalOverdue
+                                expr: time() - max by (namespace, name) (certmanager_certificate_renewal_timestamp_seconds) > 3600
+                                for: 15m
+                                labels:
+                                  severity: warning
+                                annotations:
+                                  summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} missed its renewal"
+                                  description: "Renewal was due {{ $value | humanizeDuration }} ago and has not happened."
+                              - alert: CertificateExpiringSoon
+                                expr: max by (namespace, name) (certmanager_certificate_not_after_timestamp_seconds) - time() < 7 * 86400
+                                for: 15m
+                                labels:
+                                  severity: critical
+                                annotations:
+                                  summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in {{ $value | humanizeDuration }}"
+                                  description: "Less than 7 days of validity left; renewal has failed for days."
+                      external-secrets:
+                        groups:
+                          - name: external-secrets.rules
+                            rules:
+                              - alert: ExternalSecretNotReady
+                                expr: max by (namespace, name) (externalsecret_status_condition{condition="Ready", status="False"}) == 1
+                                for: 15m
+                                labels:
+                                  severity: warning
+                                annotations:
+                                  summary: "ExternalSecret {{ $labels.namespace }}/{{ $labels.name }} is failing to sync"
+                                  description: "Ready=False for 15m; the target Secret is stale or missing. Check: kubectl -n {{ $labels.namespace }} describe externalsecret {{ $labels.name }}"
+                              - alert: SecretStoreNotReady
+                                expr: max by (namespace, name) (secretstore_status_condition{condition="Ready", status="False"}) == 1
+                                for: 15m
+                                labels:
+                                  severity: warning
+                                annotations:
+                                  summary: "SecretStore {{ $labels.namespace }}/{{ $labels.name }} is not Ready"
+                                  description: "ESO cannot use this store (OpenBao auth or reachability). Check: kubectl -n {{ $labels.namespace }} describe secretstore {{ $labels.name }}"
+                      longhorn:
+                        groups:
+                          - name: longhorn.rules
+                            rules:
+                              # 30m leaves room for replica rebuilds after node reboots.
+                              - alert: LonghornVolumeDegraded
+                                expr: max by (volume, pvc, pvc_namespace) (longhorn_volume_robustness{state="degraded"}) == 1
+                                for: 30m
+                                labels:
+                                  severity: warning
+                                annotations:
+                                  summary: "Longhorn volume {{ $labels.pvc_namespace }}/{{ $labels.pvc }} is degraded"
+                                  description: "Volume {{ $labels.volume }} has been missing replicas for 30m."
+                              - alert: LonghornVolumeFaulted
+                                expr: max by (volume, pvc, pvc_namespace) (longhorn_volume_robustness{state="faulted"}) == 1
+                                for: 2m
+                                labels:
+                                  severity: critical
+                                annotations:
+                                  summary: "Longhorn volume {{ $labels.pvc_namespace }}/{{ $labels.pvc }} is faulted"
+                                  description: "Volume {{ $labels.volume }} has no healthy replica; its data is unavailable."
+                              - alert: LonghornDiskNotReady
+                                expr: max by (node, disk) (longhorn_disk_status{condition="ready"}) == 0
+                                for: 10m
+                                labels:
+                                  severity: warning
+                                annotations:
+                                  summary: "Longhorn disk {{ $labels.disk }} on {{ $labels.node }} is not ready"
+                                  description: "Replicas on this disk cannot run or rebuild."
+                      openbao:
+                        groups:
+                          - name: openbao.rules
+                            rules:
+                              - alert: OpenBaoSealed
+                                expr: max by (namespace, pod) (kube_pod_labels{namespace="openbao", label_openbao_sealed="true"}) == 1
+                                for: 2m
+                                labels:
+                                  severity: critical
+                                annotations:
+                                  summary: "OpenBao {{ $labels.pod }} is sealed"
+                                  description: "The static seal did not unseal it; ExternalSecrets cannot refresh."
+                              # Readiness runs `bao status`, which fails while sealed;
+                              # OpenBaoSealed already names that cause.
+                              - alert: OpenBaoUnavailable
+                                expr: |
+                                  kube_statefulset_status_replicas_ready{namespace="openbao", statefulset="openbao"} < 1
+                                  unless on (namespace) (kube_pod_labels{namespace="openbao", label_openbao_sealed="true"} == 1)
+                                for: 5m
+                                labels:
+                                  severity: critical
+                                annotations:
+                                  summary: "OpenBao has no ready server"
+                                  description: "No openbao pod has passed readiness for 5m; ExternalSecrets cannot refresh."
 
                     # Control plane lives only on atlas (single k3s server); scrape it
                     # by node IP. Serving certs don't carry that IP as a SAN, hence
