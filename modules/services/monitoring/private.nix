@@ -8,6 +8,7 @@ let
     alertmanager = 9093;
   };
   socket = name: "unix:/run/nginx/${name}.sock";
+  tailscale = "${config.services.tailscale.package}/bin/tailscale";
 in
 {
   services.nginx = {
@@ -48,16 +49,24 @@ in
     lib.nameValuePair "monitoring-serve-${name}" {
       description = "Serve ${name} over tailnet HTTPS";
       wantedBy = [ "multi-user.target" ];
+      # Serve updates a single config with an ETag. Wait for each registration
+      # before starting the next, or concurrent writes can fail activation.
       after = [
         "tailscaled.service"
         "nginx.service"
-      ];
+      ]
+      ++ lib.optional (name == "prometheus") "monitoring-serve-grafana.service"
+      ++ lib.optional (name == "alertmanager") "monitoring-serve-prometheus.service";
+      postStart = ''
+        until ${tailscale} serve status --json | grep -qF '${socket name}'; do sleep 0.2; done
+      '';
       wants = [
         "tailscaled.service"
         "nginx.service"
       ];
       serviceConfig = {
-        ExecStart = "${config.services.tailscale.package}/bin/tailscale serve --yes --https=${toString port} ${socket name}";
+        ExecStart = "${tailscale} serve --yes --https=${toString port} ${socket name}";
+        TimeoutStartSec = 20;
         Restart = "always";
         RestartSec = 10;
       };
